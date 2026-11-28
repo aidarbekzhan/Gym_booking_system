@@ -90,7 +90,7 @@
 | Rule | Description | Enforced in |
 | :--- | :--- | :--- |
 | **FR-03** | No overbooking: `booked_count ≤ capacity` | API transaction + DB `CHECK` |
-| **BR-04** | A member may hold at most **2 active (CONFIRMED) bookings** at the same time | `create_booking()` |
+| **BR-04** | A member may hold at most **2 active (CONFIRMED) bookings** at the same time (**3** with the *Extra Booking Slot* reward, 1000+ XP) | `create_booking()` + DB trigger (ceiling 3) |
 | **BR-05** | A booking can be cancelled only **within 24 hours after it was made**; cancelling frees the seat | `cancel_booking()` |
 | **BR-06** | Only the owner can cancel a booking; cancelled bookings cannot be checked in | API + reception |
 | **BR-07** | Staff functions (reception, session management, backups, system, demo reset) are available only to the **admin** role | API `require_admin` (HTTP 403) + hidden UI tabs |
@@ -106,7 +106,7 @@
 * A full session shows **Join waitlist**. Members queue **first come, first served** and see their place (`#2 of 3`).
 * When someone cancels, the freed spot is **automatically booked** for the first eligible member in the same
   database transaction; the booking is marked *via waitlist* and the member gets a notification on the page.
-* A member who is at the 2-booking limit keeps their place but is skipped, so the spot never stays blocked.
+* A member who is at their booking limit (2, or 3 with the reward) keeps their place but is skipped, so the spot never stays blocked.
 * Demo session `SES-117 Personal Training 1-on-1` has capacity 1, so the whole flow can be shown in 30 seconds.
 
 ### ⚡ Quiet hours: x2 XP
@@ -128,11 +128,15 @@ are needed and the same logic works on SQLite, the serverless store and Supabase
 | Attended (checked in at reception) | +30 (x2 in quiet hours) |
 | Badge unlocked | +50 |
 
-| Level | XP needed |
-| :--- | :--- |
-| 🌱 Rookie | 0 |
-| 💪 Regular | 100 |
-| 🏆 Athlete | 300 |
+| Level | XP needed | Profile frame |
+| :--- | :--- | :--- |
+| 🌱 Rookie | 0 | Classic: thin neutral ring |
+| 💪 Regular | 100 | Forest: solid green ring |
+| 🏆 Athlete | 300 | Emerald: thick gradient ring with a soft glow |
+| 👑 Legend | 1000 | Gold-green: animated ring, crown badge, gold initials on a dark green avatar |
+
+Each level unlocks its **profile frame**: the avatar in the profile and in the sidebar wears the frame of the
+current level, and the level path previews every frame (locked ones are dimmed).
 
 | Badge | How to unlock |
 | :--- | :--- |
@@ -143,6 +147,21 @@ are needed and the same logic works on SQLite, the serverless store and Supabase
 
 The header shows the member's level; **My Bookings** shows the XP progress bar to the next level, the level path and
 every badge with its progress (e.g. `2/3`). The booking ticket shows the reward: `+70 XP`, *New badge*, *Level up!*.
+
+### 🎁 Rewards (perks unlocked by XP)
+Rewards switch on automatically when the member's XP reaches the threshold (`REWARDS` in `api/_database.py`).
+**My Bookings** shows them on an XP track with a tile per reward (locked → progress, unlocked → status).
+
+| Reward | XP | What it does |
+| :--- | :--- | :--- |
+| ❄️ Streak Freeze | 500 | If the 24 h streak window passes, the freeze keeps the streak alive for one more day. It is spent only when it actually saves the streak (the member books within that extra day) and recharges **7 days** later (`users.freeze_used_at`). |
+| 🎟️ Extra Booking Slot | 1000 | BR-04 limit becomes **3** active bookings instead of 2 (also for waitlist auto-booking). |
+| 👑 Legend Status | 1000 | The Legend level: crown icon and the gold-green profile frame. |
+
+While a freeze is holding the streak, the header chip and the streak card turn ice-blue with a ❄ icon, and the
+next ticket says *Freeze saved your streak*. In Postgres the BR-04 trigger enforces the hard ceiling of 3; the API
+checks each member's own limit (it depends on XP). Existing Supabase databases get the new column and the
+updated trigger automatically when the app starts (`api/_pg.py → _migrate`).
 
 ### 👮 Roles
 | Role | Sees | Account |
@@ -222,6 +241,8 @@ Open your browser at: **`http://localhost:5000`**
 1. While logged in, book two different sessions.
 2. Try to book a third one.
 3. **Result:** *`"Booking limit reached: you already have 2 active bookings..."`* The profile counter shows `2 / 2`.
+4. A member with **1000+ XP** (Extra Booking Slot reward) can book a third session; the counter shows `3 / 3`
+   and the fourth booking is refused.
 
 ### Test Case 2c: Cancellation Window (BR-05)
 1. Open **My Bookings** and click **Cancel** on a fresh booking. It becomes `CANCELLED` and the seat is released.

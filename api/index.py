@@ -247,14 +247,16 @@ def api_my_bookings():
     """Profile: the member's bookings, active count vs limit, and cancel eligibility."""
     bookings = database.get_user_bookings(g.user["id"])
     active = sum(1 for b in bookings if b["status"] == "CONFIRMED")
+    progress = database.compute_progress(bookings, g.user.get("best_streak", 0), g.user.get("freeze_used_at"))
     return jsonify({
         "status": "success",
         "data": bookings,
-        "progress": database.compute_progress(bookings, g.user.get("best_streak", 0)),
+        "progress": progress,
         "waitlist": database.get_user_waitlist(g.user["id"]),
         "rules": {
             "active_count": active,
-            "max_active_bookings": database.MAX_ACTIVE_BOOKINGS,
+            "max_active_bookings": progress["booking_limit"],   # 2, or 3 with the Extra Booking Slot reward
+            "base_active_bookings": database.MAX_ACTIVE_BOOKINGS,
             "cancel_window_hours": database.CANCEL_WINDOW_HOURS,
         },
     })
@@ -315,7 +317,7 @@ def api_leave_waitlist():
 @app.route("/api/book", methods=["POST"])
 @require_auth
 def api_book_session():
-    """FR-02, FR-03 & BR-04: logged-in member books a session (max 2 active bookings)."""
+    """FR-02, FR-03 & BR-04: logged-in member books a session (max 2 active bookings, 3 with the reward)."""
     data = request.get_json(silent=True) or {}
     try:
         session_id = int(data.get("session_id"))

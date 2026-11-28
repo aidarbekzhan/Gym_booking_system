@@ -17,10 +17,12 @@ create table if not exists public.users (
   -- Gamification: +1 per booking, resets if no booking within 24 hours
   streak          integer   not null default 0,
   best_streak     integer   not null default 0,
-  last_booking_at timestamptz
+  last_booking_at timestamptz,
+  -- Streak Freeze reward (500+ XP): when the freeze last saved a streak (recharges after 7 days)
+  freeze_used_at  timestamptz
 );
 -- Note: an existing database created with the first version of this file gets the
--- role / streak columns automatically when the app starts (api/_pg.py -> _migrate).
+-- role / streak / freeze columns automatically when the app starts (api/_pg.py -> _migrate).
 -- The admin account (admin@gym.kz) is created by the app from the ADMIN_PASSWORD variable.
 
 -- ---------- Training sessions (Week 7: SES-### rule) ----------
@@ -85,7 +87,11 @@ create table if not exists public.backup_logs (
 );
 
 -- =====================================================================
--- BR-04: max 2 active (CONFIRMED) bookings per member
+-- BR-04: max 2 active (CONFIRMED) bookings per member, 3 with the Extra Booking Slot
+-- reward (1000+ XP). XP is calculated by the API, so the API checks the member's own
+-- limit and the database enforces the hard ceiling of 3.
+-- (An existing database with the old ceiling of 2 is upgraded when the app starts:
+--  api/_pg.py -> _upgrade_booking_limit_trigger.)
 -- =====================================================================
 create or replace function public.enforce_booking_limit()
 returns trigger
@@ -95,8 +101,8 @@ begin
   if new.status = 'CONFIRMED' and new.user_id is not null then
     perform pg_advisory_xact_lock(new.user_id);  -- serialize concurrent bookings of one member
     if (select count(*) from public.bookings
-        where user_id = new.user_id and status = 'CONFIRMED' and id <> new.id) >= 2 then
-      raise exception 'Booking limit reached: max 2 active bookings per member'
+        where user_id = new.user_id and status = 'CONFIRMED' and id <> new.id) >= 3 then
+      raise exception 'Booking limit reached: max 3 active bookings per member'
         using errcode = 'check_violation';
     end if;
   end if;
