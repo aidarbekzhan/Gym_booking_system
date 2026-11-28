@@ -853,7 +853,7 @@
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div class="flex gap-3 rounded-xl border p-4">
                   <span class="icon-tile"><i data-icon="scale"></i></span>
-                  <div class="text-sm"><p class="font-medium">Fair limit</p><p id="rule-limit-text" class="mt-0.5 text-muted-foreground">Up to <span class="rule-max">2</span> active bookings per member (3 from 1000 XP), so popular slots stay open for everyone.</p></div>
+                  <div class="text-sm"><p class="font-medium">Fair limit</p><p id="rule-limit-text" class="mt-0.5 text-muted-foreground">Up to <span class="rule-max">2</span> active bookings per member (3 from 1000 XP). A booking frees its slot once the class is over.</p></div>
                 </div>
                 <div class="flex gap-3 rounded-xl border p-4">
                   <span class="icon-tile"><i data-icon="timer"></i></span>
@@ -1358,6 +1358,7 @@
       CONFIRMED: { label: 'Confirmed', icon: 'clock', tone: 'text-info' },
       CHECKED_IN: { label: 'Checked in', icon: 'circle-check', tone: 'text-success' },
       CANCELLED: { label: 'Cancelled', icon: 'circle-x', tone: 'text-muted-foreground' },
+      FINISHED: { label: 'Finished', icon: 'flag', tone: 'text-muted-foreground' },   // class is over, slot is free again
     };
 
     // ---------------- HELPERS ----------------
@@ -2180,8 +2181,8 @@
       const slot = myProgress && myProgress.rewards ? myProgress.rewards.find(r => r.key === 'extra_slot') : null;
       const slotHint = slot ? ` (${myProgress.rules.boosted_booking_limit} from ${slot.min_xp} XP)` : '';
       $('rule-limit-text').textContent = boosted
-        ? `Up to ${max_active_bookings} active bookings for you, thanks to the Extra Booking Slot reward.`
-        : `Up to ${max_active_bookings} active bookings per member${slotHint}, so popular slots stay open for everyone.`;
+        ? `Up to ${max_active_bookings} active bookings for you, thanks to the Extra Booking Slot reward. A booking frees its slot once the class is over.`
+        : `Up to ${max_active_bookings} active bookings per member${slotHint}. A booking frees its slot once the class is over.`;
 
       const navCount = $('nav-count-profile');
       navCount.textContent = active_count;
@@ -2202,17 +2203,20 @@
       }
 
       tbody.innerHTML = myBookings.map(b => {
+        const finished = b.status === 'CONFIRMED' && b.session_over;   // no longer counts toward the limit
         const ticketBtn = `<button type="button" onclick="showTicketFromProfile('${esc(b.booking_code)}')" class="btn btn-outline btn-xs w-7 px-0" title="Show QR ticket" aria-label="Show QR ticket for ${esc(b.booking_code)}">${icon('qr-code')}</button>`;
         let action;
         if (b.can_cancel) {
           action = `<div class="flex items-center justify-end gap-1">${ticketBtn}<button type="button" onclick="cancelMyBooking('${esc(b.booking_code)}')" class="btn btn-ghost-destructive btn-xs">Cancel</button></div>`;
+        } else if (finished) {
+          action = `<span class="text-muted-foreground">—</span>`;
         } else if (b.status === 'CONFIRMED') {
           action = `<div class="flex items-center justify-end gap-1">${ticketBtn}<span class="inline-flex size-7 items-center justify-center text-muted-foreground" title="${esc(b.cancel_block_reason || 'Cancellation window closed')}" aria-label="Cancellation window closed">${icon('lock', 'size-3.5')}</span></div>`;
         } else {
           action = `<span class="text-muted-foreground">—</span>`;
         }
         return `
-          <tr class="${b.status === 'CANCELLED' ? 'opacity-60' : ''}">
+          <tr class="${b.status === 'CANCELLED' || finished ? 'opacity-60' : ''}">
             <td class="whitespace-nowrap">
               <span class="font-mono text-[13px] font-medium">${esc(b.booking_code)}</span>
               ${b.source === 'WAITLIST' ? `<div class="mt-1"><span class="badge badge-warning px-1.5 py-0 text-[11px]">${icon('hourglass', 'size-3')}via waitlist</span></div>` : ''}
@@ -2224,11 +2228,11 @@
             <td class="whitespace-nowrap"><p>${esc(fmtDayShort(b.session_date))}</p><p class="text-xs tabular-nums text-muted-foreground">${esc(b.session_time)}</p></td>
             <td class="whitespace-nowrap tabular-nums">
               <p class="text-muted-foreground">${esc(fmtStamp(b.created_at))}</p>
-              ${b.status === 'CONFIRMED'
+              ${b.status === 'CONFIRMED' && !finished
                 ? `<p class="text-xs ${b.can_cancel ? 'text-foreground' : 'text-muted-foreground line-through decoration-muted-foreground/50'}">cancel by ${esc(fmtStamp(b.cancel_deadline))}</p>`
                 : ''}
             </td>
-            <td>${statusBadge(b.status)}</td>
+            <td>${statusBadge(finished ? 'FINISHED' : b.status)}</td>
             <td class="text-right">${action}</td>
           </tr>`;
       }).join('');
@@ -2522,6 +2526,7 @@
       const queued = currentUser ? myWaitlistFor(s.id) : null;
       const quiet = (s.xp_multiplier || 1) > 1;
       const waiting = s.waitlist_count || 0;
+      const started = !!s.started;
 
       let action;
       if (mine) {
@@ -2534,6 +2539,11 @@
         action = `
           <button type="button" onclick="tryBookFullSession('${esc(s.session_code)}')" class="btn btn-outline w-full text-destructive hover:text-destructive">
             ${icon('shield-alert')}Test overbooking (FR-03)
+          </button>`;
+      } else if (started) {
+        action = `
+          <button type="button" disabled class="btn btn-secondary w-full cursor-not-allowed opacity-70">
+            ${icon(s.ended ? 'flag' : 'timer')}${s.ended ? 'Class finished' : 'Class in progress'}
           </button>`;
       } else if (isFull && queued) {
         action = `
@@ -2555,6 +2565,7 @@
 
       const tags = [];
       if (mine) tags.push(`<span class="badge badge-success">${icon('circle-check', 'size-3')}Booked</span>`);
+      if (started) tags.push(`<span class="badge badge-secondary">${icon(s.ended ? 'flag' : 'timer', 'size-3')}${s.ended ? 'Finished' : 'In progress'}</span>`);
       if (queued && !mine) tags.push(`<span class="badge badge-warning">${icon('hourglass', 'size-3')}#${queued.position} in line</span>`);
       if (quiet) tags.push(`<span class="badge badge-success" title="Quiet hours: fewer people, double XP">${icon('zap', 'size-3')}${s.xp_multiplier}× XP</span>`);
       if (waiting && !queued) tags.push(`<span class="badge badge-warning">${plural(waiting, 'person', 'people')} waiting</span>`);
@@ -2564,7 +2575,7 @@
       const statusCls = isFull ? 'text-destructive' : low ? 'text-warning' : 'text-foreground';
 
       return `
-        <article class="card session-card flex flex-col p-5 ${mine ? 'is-mine' : ''}">
+        <article class="card session-card flex flex-col p-5 ${mine ? 'is-mine' : ''} ${started && !mine ? 'opacity-70' : ''}">
           <div class="flex items-start justify-between gap-3">
             <span class="badge badge-outline">${catDot(s.category)}${esc(s.category)}</span>
             <span class="text-lg font-semibold leading-none tracking-tight tabular-nums">${esc(s.session_time)}</span>

@@ -90,14 +90,20 @@ USER_COLUMNS = {
 def _booking_limit_function_body():
     """BR-04 trigger body. The database only enforces the hard ceiling (BOOSTED_ACTIVE_BOOKINGS);
     the member's own limit (2, or 3 with the Extra Booking Slot reward) is checked by the API,
-    because it depends on XP. Keep in sync with supabase/schema.sql."""
+    because it depends on XP. Bookings of classes that are already over do not count.
+    Keep in sync with supabase/schema.sql."""
     ceiling = int(H.BOOSTED_ACTIVE_BOOKINGS)
+    minutes = int(H.SESSION_LENGTH_MINUTES)
+    offset = int(round(H.APP_UTC_OFFSET_HOURS * 60))
+    tz = f"{'+' if offset >= 0 else '-'}{abs(offset) // 60:02d}:{abs(offset) % 60:02d}"   # gym local time
     return f"""
 begin
   if new.status = 'CONFIRMED' and new.user_id is not null then
     perform pg_advisory_xact_lock(new.user_id);  -- serialize concurrent bookings of one member
-    if (select count(*) from public.bookings
-        where user_id = new.user_id and status = 'CONFIRMED' and id <> new.id) >= {ceiling} then
+    if (select count(*) from public.bookings b join public.sessions s on s.id = b.session_id
+        where b.user_id = new.user_id and b.status = 'CONFIRMED' and b.id <> new.id
+          and s.session_date + s.session_time
+              > (now() at time zone interval '{tz}') - interval '{minutes} minutes') >= {ceiling} then
       raise exception 'Booking limit reached: max {ceiling} active bookings per member'
         using errcode = 'check_violation';
     end if;
@@ -295,15 +301,28 @@ def get_user_by_id(user_id):
     return H._public_user(user, H._xp_loader(user) if user else None)
 
 
-def _user_xp(cur, user_id, best_streak):
+def _user_xp(cur, user_id):
     """XP of a member, read with the cursor of the open transaction."""
+    cur.execute("SELECT best_streak, role FROM users WHERE id = %s", (user_id,))
+    u = cur.fetchone() or {}
     cur.execute(
         """SELECT b.status, s.category, s.session_time
            FROM bookings b JOIN sessions s ON s.id = b.session_id
            WHERE b.user_id = %s""",
         (user_id,),
     )
-    return H._xp_from_rows(_rows(cur.fetchall()), best_streak)
+    return H._xp_from_rows(_rows(cur.fetchall()), u.get("best_streak"), u.get("role"))
+
+
+def _active_count(cur, user_id):
+    """BR-04: CONFIRMED bookings of classes that are not over yet (gym local time)."""
+    cur.execute(
+        """SELECT COUNT(*) AS cnt FROM bookings b JOIN sessions s ON s.id = b.session_id
+           WHERE b.user_id = %s AND b.status = 'CONFIRMED'
+             AND s.session_date + s.session_time > %s::timestamp""",
+        (user_id, H._active_cutoff()),
+    )
+    return cur.fetchone()["cnt"]
 
 
 # =========================================================================
@@ -384,18 +403,16 @@ def create_booking(session_id, user_id):
             if cur.fetchone():
                 return {"success": False, "error": "You already have a booking for this session."}
 
+            if H.session_started(session["session_date"], session["session_time"]):
+                return {"success": False, "error": H._started_error(session)}
+
             # Gamification state, locked for this transaction (before the insert, whose trigger
             # takes the member's advisory lock: same lock order as the waitlist promotion)
             cur.execute("""SELECT streak, best_streak, last_booking_at, freeze_used_at
                            FROM users WHERE id = %s FOR UPDATE""", (user_id,))
             urow = _row(cur.fetchone())
-            xp_of = H._memo(lambda: _user_xp(cur, user_id, urow["best_streak"]))
-
-            cur.execute(
-                "SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = %s AND status = 'CONFIRMED'",
-                (user_id,),
-            )
-            active = cur.fetchone()["cnt"]
+            xp_of = H._memo(lambda: _user_xp(cur, user_id))
+            active = _active_count(cur, user_id)
             limit = H._booking_limit(active, xp_of)
             if active >= limit:
                 return {"success": False, "error": H._limit_error(active, limit)}
@@ -449,7 +466,8 @@ def cancel_booking(booking_code, user_id):
     try:
         with _connect() as conn, conn.cursor() as cur:
             cur.execute(
-                """SELECT b.id, b.session_id, b.user_id, b.status, b.created_at, s.session_code, s.title
+                """SELECT b.id, b.session_id, b.user_id, b.status, b.created_at, s.session_code, s.title,
+                          s.session_date, s.session_time
                    FROM bookings b JOIN sessions s ON b.session_id = s.id
                    WHERE b.booking_code = %s
                    FOR UPDATE OF b""",
@@ -460,7 +478,7 @@ def cancel_booking(booking_code, user_id):
                 return {"success": False, "error": f"Booking '{code}' not found."}
             if b["user_id"] != user_id:
                 return {"success": False, "error": "You can only cancel your own bookings."}
-            _, can_cancel, reason = H._cancel_info(b["status"], b["created_at"])
+            _, can_cancel, reason = H._cancel_info(b["status"], b["created_at"], b["session_date"], b["session_time"])
             if not can_cancel:
                 return {"success": False, "error": reason}
 
@@ -505,9 +523,8 @@ def _promote_from_waitlist(cur, session_id):
         if not user or cur.fetchone():
             cur.execute("DELETE FROM waitlist WHERE id = %s", (entry["id"],))
             continue
-        xp_of = H._memo(lambda: _user_xp(cur, uid, user["best_streak"]))
-        cur.execute("SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = %s AND status = 'CONFIRMED'", (uid,))
-        active = cur.fetchone()["cnt"]
+        xp_of = H._memo(lambda: _user_xp(cur, uid))
+        active = _active_count(cur, uid)
         if active >= H._booking_limit(active, xp_of):
             continue   # at the limit: keeps the place in the queue
         streak, best, freeze_used = H._streak_after_booking(user, xp_of)
@@ -533,9 +550,9 @@ def _promote_from_waitlist(cur, session_id):
 def join_waitlist(session_id, user_id):
     try:
         with _connect() as conn, conn.cursor() as cur:
-            cur.execute("SELECT id, session_code, title, capacity, booked_count FROM sessions WHERE id = %s FOR UPDATE",
-                        (session_id,))
-            session = cur.fetchone()
+            cur.execute("""SELECT id, session_code, title, capacity, booked_count, session_date, session_time
+                           FROM sessions WHERE id = %s FOR UPDATE""", (session_id,))
+            session = _row(cur.fetchone())
             cur.execute("SELECT 1 FROM bookings WHERE session_id = %s AND user_id = %s AND status <> 'CANCELLED'",
                         (session_id, user_id))
             booked = cur.fetchone() is not None
@@ -546,14 +563,8 @@ def join_waitlist(session_id, user_id):
             if err:
                 return {"success": False, "error": err}
             cur.execute("INSERT INTO waitlist (session_id, user_id) VALUES (%s, %s)", (session_id, user_id))
-            cur.execute("SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = %s AND status = 'CONFIRMED'", (user_id,))
-            active = cur.fetchone()["cnt"]
-
-            def xp_of():
-                cur.execute("SELECT best_streak FROM users WHERE id = %s", (user_id,))
-                row = cur.fetchone()
-                return _user_xp(cur, user_id, row["best_streak"] if row else 0)
-            limit = H._booking_limit(active, xp_of)
+            active = _active_count(cur, user_id)
+            limit = H._booking_limit(active, lambda: _user_xp(cur, user_id))
         return H._waitlist_join_result(session, len(queue) + 1, len(queue) + 1, active, limit)
     except psycopg.errors.UniqueViolation:
         return {"success": False, "error": "You are already on the waitlist for this session."}

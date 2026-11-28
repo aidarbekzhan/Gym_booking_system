@@ -89,7 +89,8 @@ create table if not exists public.backup_logs (
 -- =====================================================================
 -- BR-04: max 2 active (CONFIRMED) bookings per member, 3 with the Extra Booking Slot
 -- reward (1000+ XP). XP is calculated by the API, so the API checks the member's own
--- limit and the database enforces the hard ceiling of 3.
+-- limit and the database enforces the hard ceiling of 3. Bookings of classes that are
+-- already over (60 min after the start, gym time UTC+5) do not count.
 -- (An existing database with the old ceiling of 2 is upgraded when the app starts:
 --  api/_pg.py -> _upgrade_booking_limit_trigger.)
 -- =====================================================================
@@ -100,8 +101,10 @@ as $$
 begin
   if new.status = 'CONFIRMED' and new.user_id is not null then
     perform pg_advisory_xact_lock(new.user_id);  -- serialize concurrent bookings of one member
-    if (select count(*) from public.bookings
-        where user_id = new.user_id and status = 'CONFIRMED' and id <> new.id) >= 3 then
+    if (select count(*) from public.bookings b join public.sessions s on s.id = b.session_id
+        where b.user_id = new.user_id and b.status = 'CONFIRMED' and b.id <> new.id
+          and s.session_date + s.session_time
+              > (now() at time zone interval '+05:00') - interval '60 minutes') >= 3 then
       raise exception 'Booking limit reached: max 3 active bookings per member'
         using errcode = 'check_violation';
     end if;

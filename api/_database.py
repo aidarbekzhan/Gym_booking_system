@@ -71,6 +71,7 @@ def _now():
 # ---- Business rules ----
 MAX_ACTIVE_BOOKINGS = 2
 BOOSTED_ACTIVE_BOOKINGS = 3   # Extra Booking Slot reward; also the hard ceiling of the Postgres trigger
+SESSION_LENGTH_MINUTES = 60   # a class is over 60 min after its start: its booking stops counting for BR-04
 CANCEL_WINDOW_HOURS = 24
 STREAK_WINDOW_HOURS = 24      # Gamification: book again within 24h or the streak resets
 FREEZE_RECHARGE_DAYS = 7      # Streak Freeze reward: ready again 7 days after it saved a streak
@@ -276,7 +277,8 @@ def _streak_after_cancel(user):
 def _xp_loader(u):
     """Lazy XP lookup for a stored user via the active engine's get_user_bookings.
     Only for code that holds no store lock or open transaction."""
-    return _memo(lambda: compute_progress(get_user_bookings(u["id"]), u.get("best_streak") or 0)["xp"])
+    return _memo(lambda: compute_progress(get_user_bookings(u["id"]), u.get("best_streak") or 0,
+                                          is_admin=u.get("role") == "admin")["xp"])
 
 
 def _public_user(u, xp_of=None):
@@ -375,8 +377,9 @@ def _badge(badge_id, name, icon, description, value, target):
     }
 
 
-def compute_progress(bookings, best_streak=0, freeze_used_at=None):
-    """Returns XP, current level, progress to the next level, badges and rewards."""
+def compute_progress(bookings, best_streak=0, freeze_used_at=None, is_admin=False):
+    """Returns XP, current level, progress to the next level, badges and rewards.
+    The admin always has at least the XP of the top level (max level, every reward)."""
     active = [b for b in bookings if b.get("status") != "CANCELLED"]
     attended = sum(1 for b in active if b.get("status") == "CHECKED_IN")
     categories = {b.get("category") for b in active} & set(WORKOUT_CATEGORIES)
@@ -403,6 +406,9 @@ def compute_progress(bookings, best_streak=0, freeze_used_at=None):
         xp += XP_PER_BOOKING * mult
         if b.get("status") == "CHECKED_IN":
             xp += XP_PER_ATTENDANCE * mult
+
+    if is_admin:
+        xp = max(xp, LEVELS[-1]["min_xp"])
 
     idx = max(i for i, lvl in enumerate(LEVELS) if xp >= lvl["min_xp"])
     level = LEVELS[idx]
@@ -453,10 +459,41 @@ def get_user_progress(user_id: int):
     user = get_user_by_id(user_id)
     if not user:
         return None
-    return compute_progress(get_user_bookings(user_id), user.get("best_streak", 0), user.get("freeze_used_at"))
+    return compute_progress(get_user_bookings(user_id), user.get("best_streak", 0), user.get("freeze_used_at"),
+                            is_admin=user.get("role") == "admin")
 
 
-def _cancel_info(status: str, created_at: str):
+def _session_start(session_date, session_time):
+    """Start of a class in gym local time (naive datetime), or None if the values are invalid."""
+    try:
+        return datetime.strptime(f"{session_date} {str(session_time)[:5]}", "%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return None
+
+
+def session_started(session_date, session_time):
+    start = _session_start(session_date, session_time)
+    return start is not None and _now() >= start
+
+
+def session_ended(session_date, session_time):
+    """A class is over SESSION_LENGTH_MINUTES after its start."""
+    start = _session_start(session_date, session_time)
+    return start is not None and _now() >= start + timedelta(minutes=SESSION_LENGTH_MINUTES)
+
+
+def _active_cutoff():
+    """BR-04 counts only bookings of classes that are not over yet, i.e. classes that
+    start after this moment ('YYYY-MM-DD HH:MM', gym local time)."""
+    return (_now() - timedelta(minutes=SESSION_LENGTH_MINUTES)).strftime("%Y-%m-%d %H:%M")
+
+
+def _started_error(session):
+    return (f"Session {session['session_code']} already started at {str(session['session_time'])[:5]} "
+            f"on {session['session_date']}. Pick an upcoming class.")
+
+
+def _cancel_info(status: str, created_at: str, session_date=None, session_time=None):
     """BR-05: returns (deadline_str, can_cancel, reason) for a booking."""
     try:
         created = datetime.strptime(created_at, TS_FMT)
@@ -469,6 +506,8 @@ def _cancel_info(status: str, created_at: str):
         return deadline_str, False, "Booking is already cancelled."
     if status == "CHECKED_IN":
         return deadline_str, False, "Member has already checked in."
+    if session_date and session_started(session_date, session_time):
+        return deadline_str, False, "The class has already started, so the booking can no longer be cancelled."
     if _now() > deadline:
         return deadline_str, False, (
             f"Cancellation window closed. Bookings can be cancelled only within "
@@ -502,7 +541,7 @@ def _limit_error(active_count, limit=MAX_ACTIVE_BOOKINGS):
     msg = (
         f"Booking limit reached: you already have {active_count} active bookings. "
         f"You can hold at most {limit} active bookings at the same time. "
-        f"Cancel one or attend a session first."
+        f"Cancel one or wait until a booked class is over."
     )
     if limit < BOOSTED_ACTIVE_BOOKINGS:
         msg += f" Reach {EXTRA_SLOT_XP} XP to unlock the Extra Booking Slot reward."
@@ -517,21 +556,24 @@ def _booking_limit(active_count, xp_of):
     return booking_limit_for_xp(xp_of())
 
 
-def _xp_from_rows(rows, best_streak):
+def _xp_from_rows(rows, best_streak, role=None):
     """XP from booking rows that have status, category and session_time."""
-    return compute_progress(rows, best_streak or 0)["xp"]
+    return compute_progress(rows, best_streak or 0, is_admin=role == "admin")["xp"]
 
 
-def _sqlite_user_xp(cur, user_id, best_streak):
+def _sqlite_user_xp(cur, user_id):
     """XP of a member, read with the cursor of the open transaction."""
+    cur.execute("SELECT best_streak, role FROM users WHERE id = ?", (user_id,))
+    u = cur.fetchone()
     cur.execute("""SELECT b.status, s.category, s.session_time
                    FROM bookings b JOIN sessions s ON s.id = b.session_id
                    WHERE b.user_id = ?""", (user_id,))
-    return _xp_from_rows([dict(r) for r in cur.fetchall()], best_streak)
+    return _xp_from_rows([dict(r) for r in cur.fetchall()], u["best_streak"] if u else 0, u["role"] if u else None)
 
 
-def _json_user_xp(store, user_id, best_streak):
+def _json_user_xp(store, user_id):
     """XP of a member from the loaded serverless store (the caller holds _STORE_LOCK)."""
+    u = next((x for x in store["users"] if x["id"] == user_id), {})
     sessions_by_id = {s["id"]: s for s in store["sessions"]}
     rows = []
     for b in store["bookings"]:
@@ -539,7 +581,31 @@ def _json_user_xp(store, user_id, best_streak):
             s = sessions_by_id.get(b["session_id"], {})
             rows.append({"status": b["status"], "category": s.get("category", ""),
                          "session_time": s.get("session_time", "")})
-    return _xp_from_rows(rows, best_streak)
+    return _xp_from_rows(rows, u.get("best_streak"), u.get("role"))
+
+
+# BR-04 counts CONFIRMED bookings of classes that are not over yet: once a class has
+# ended, its booking frees the member's slot (the member does not have to cancel it).
+_SQLITE_ACTIVE_COUNT = """
+    SELECT COUNT(*) AS cnt FROM bookings b JOIN sessions s ON s.id = b.session_id
+    WHERE b.user_id = ? AND b.status = 'CONFIRMED'
+      AND (s.session_date || ' ' || substr(s.session_time, 1, 5)) > ?"""
+
+
+def _sqlite_active_count(cur, user_id):
+    cur.execute(_SQLITE_ACTIVE_COUNT, (user_id, _active_cutoff()))
+    return cur.fetchone()["cnt"]
+
+
+def _json_active_count(store, user_id):
+    sessions_by_id = {s["id"]: s for s in store["sessions"]}
+    count = 0
+    for b in store["bookings"]:
+        if b.get("user_id") == user_id and b["status"] == "CONFIRMED":
+            s = sessions_by_id.get(b["session_id"], {})
+            if not session_ended(s.get("session_date"), s.get("session_time")):
+                count += 1
+    return count
 
 
 # =========================================================================
@@ -1111,17 +1177,16 @@ def create_booking(session_id: int, user_id: int):
                 conn.rollback()
                 return {"success": False, "error": "You already have a booking for this session."}
 
+            if session_started(session["session_date"], session["session_time"]):
+                conn.rollback()
+                return {"success": False, "error": _started_error(session)}
+
             # Gamification state, re-read inside the transaction; XP only if a reward rule needs it
             cur.execute("SELECT streak, best_streak, last_booking_at, freeze_used_at FROM users WHERE id = ?",
                         (user_id,))
             urow = dict(cur.fetchone())
-            xp_of = _memo(lambda: _sqlite_user_xp(cur, user_id, urow["best_streak"]))
-
-            cur.execute(
-                "SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = ? AND status = 'CONFIRMED'",
-                (user_id,),
-            )
-            active = cur.fetchone()["cnt"]
+            xp_of = _memo(lambda: _sqlite_user_xp(cur, user_id))
+            active = _sqlite_active_count(cur, user_id)
             limit = _booking_limit(active, xp_of)
             if active >= limit:
                 conn.rollback()
@@ -1171,8 +1236,10 @@ def create_booking(session_id: int, user_id: int):
             return {"success": False, "error": "You already have a booking for this session."}
 
         stored_user = next(u for u in store["users"] if u["id"] == user_id)
-        xp_of = _memo(lambda: _json_user_xp(store, user_id, stored_user.get("best_streak")))
-        active = sum(1 for b in store["bookings"] if b.get("user_id") == user_id and b["status"] == "CONFIRMED")
+        if session_started(session["session_date"], session["session_time"]):
+            return {"success": False, "error": _started_error(session)}
+        xp_of = _memo(lambda: _json_user_xp(store, user_id))
+        active = _json_active_count(store, user_id)
         limit = _booking_limit(active, xp_of)
         if active >= limit:
             return {"success": False, "error": _limit_error(active, limit)}
@@ -1209,7 +1276,9 @@ def create_booking(session_id: int, user_id: int):
 
 
 def _decorate_user_booking(b):
-    deadline, can_cancel, reason = _cancel_info(b["status"], b["created_at"])
+    deadline, can_cancel, reason = _cancel_info(b["status"], b["created_at"], b.get("session_date"), b.get("session_time"))
+    # The class is over: a CONFIRMED booking no longer counts toward the BR-04 limit
+    b["session_over"] = session_ended(b.get("session_date"), b.get("session_time"))
     b["cancel_deadline"] = deadline
     b["can_cancel"] = can_cancel
     b["cancel_block_reason"] = reason
@@ -1270,7 +1339,8 @@ def cancel_booking(booking_code: str, user_id: int):
             conn.execute("BEGIN IMMEDIATE;")
             cur = conn.cursor()
             cur.execute("""
-                SELECT b.id, b.session_id, b.user_id, b.status, b.created_at, s.session_code, s.title
+                SELECT b.id, b.session_id, b.user_id, b.status, b.created_at, s.session_code, s.title,
+                       s.session_date, s.session_time
                 FROM bookings b JOIN sessions s ON b.session_id = s.id
                 WHERE b.booking_code = ?
             """, (code,))
@@ -1281,7 +1351,7 @@ def cancel_booking(booking_code: str, user_id: int):
             if b["user_id"] != user_id:
                 conn.rollback()
                 return {"success": False, "error": "You can only cancel your own bookings."}
-            _, can_cancel, reason = _cancel_info(b["status"], b["created_at"])
+            _, can_cancel, reason = _cancel_info(b["status"], b["created_at"], b["session_date"], b["session_time"])
             if not can_cancel:
                 conn.rollback()
                 return {"success": False, "error": reason}
@@ -1312,13 +1382,15 @@ def cancel_booking(booking_code: str, user_id: int):
             return {"success": False, "error": f"Booking '{code}' not found."}
         if b.get("user_id") != user_id:
             return {"success": False, "error": "You can only cancel your own bookings."}
-        _, can_cancel, reason = _cancel_info(b["status"], b["created_at"])
+        session = next((s for s in store["sessions"] if s["id"] == b["session_id"]), None)
+        _, can_cancel, reason = _cancel_info(b["status"], b["created_at"],
+                                             session["session_date"] if session else None,
+                                             session["session_time"] if session else None)
         if not can_cancel:
             return {"success": False, "error": reason}
 
         b["status"] = "CANCELLED"
         b["cancelled_at"] = _now_str()
-        session = next((s for s in store["sessions"] if s["id"] == b["session_id"]), None)
         if session and session["booked_count"] > 0:
             session["booked_count"] -= 1
         stored_user = next((u for u in store["users"] if u["id"] == user_id), None)
@@ -1349,6 +1421,8 @@ def _waitlist_join_checks(session, already_booked, position_if_queued):
         return "Training session not found."
     if session["booked_count"] < session["capacity"]:
         return "This session still has free spots. Book it directly."
+    if session_started(session["session_date"], session["session_time"]):
+        return _started_error(session)
     if already_booked:
         return "You already have a booking for this session."
     if position_if_queued:
@@ -1382,9 +1456,8 @@ def _sqlite_promote_from_waitlist(cur, session_id):
             cur.execute("DELETE FROM waitlist WHERE id = ?", (entry["id"],))
             continue
         user = dict(user)
-        xp_of = _memo(lambda: _sqlite_user_xp(cur, uid, user["best_streak"]))
-        cur.execute("SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = ? AND status = 'CONFIRMED'", (uid,))
-        active = cur.fetchone()["cnt"]
+        xp_of = _memo(lambda: _sqlite_user_xp(cur, uid))
+        active = _sqlite_active_count(cur, uid)
         if active >= _booking_limit(active, xp_of):
             continue   # at the limit: keeps the place in the queue
         streak, best, freeze_used = _streak_after_booking(user, xp_of)
@@ -1417,8 +1490,8 @@ def _json_promote_from_waitlist(store, session_id):
         if not user or booked:
             store["waitlist"].remove(entry)
             continue
-        xp_of = _memo(lambda: _json_user_xp(store, uid, user.get("best_streak")))
-        active = sum(1 for b in store["bookings"] if b.get("user_id") == uid and b["status"] == "CONFIRMED")
+        xp_of = _memo(lambda: _json_user_xp(store, uid))
+        active = _json_active_count(store, uid)
         if active >= _booking_limit(active, xp_of):
             continue
         streak, best, freeze_used = _streak_after_booking(user, xp_of)
@@ -1451,7 +1524,8 @@ def join_waitlist(session_id: int, user_id: int):
         try:
             conn.execute("BEGIN IMMEDIATE;")
             cur = conn.cursor()
-            cur.execute("SELECT id, session_code, title, capacity, booked_count FROM sessions WHERE id = ?", (session_id,))
+            cur.execute("""SELECT id, session_code, title, capacity, booked_count, session_date, session_time
+                           FROM sessions WHERE id = ?""", (session_id,))
             session = cur.fetchone()
             cur.execute("SELECT 1 FROM bookings WHERE session_id = ? AND user_id = ? AND status != 'CANCELLED'",
                         (session_id, user_id))
@@ -1465,14 +1539,8 @@ def join_waitlist(session_id: int, user_id: int):
                 return {"success": False, "error": err}
             cur.execute("INSERT INTO waitlist (session_id, user_id, created_at) VALUES (?, ?, ?)",
                         (session_id, user_id, _now_str()))
-            cur.execute("SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = ? AND status = 'CONFIRMED'", (user_id,))
-            active = cur.fetchone()["cnt"]
-
-            def xp_of():
-                cur.execute("SELECT best_streak FROM users WHERE id = ?", (user_id,))
-                row = cur.fetchone()
-                return _sqlite_user_xp(cur, user_id, row["best_streak"] if row else 0)
-            limit = _booking_limit(active, xp_of)
+            active = _sqlite_active_count(cur, user_id)
+            limit = _booking_limit(active, lambda: _sqlite_user_xp(cur, user_id))
             conn.commit()
             return _waitlist_join_result(session, len(queue) + 1, len(queue) + 1, active, limit)
         except Exception as e:
@@ -1498,9 +1566,8 @@ def join_waitlist(session_id: int, user_id: int):
             "user_id": user_id,
             "created_at": _now_str(),
         })
-        active = sum(1 for b in store["bookings"] if b.get("user_id") == user_id and b["status"] == "CONFIRMED")
-        member = next((u for u in store["users"] if u["id"] == user_id), {})
-        limit = _booking_limit(active, lambda: _json_user_xp(store, user_id, member.get("best_streak")))
+        active = _json_active_count(store, user_id)
+        limit = _booking_limit(active, lambda: _json_user_xp(store, user_id))
         _json_save_store(store)
         return _waitlist_join_result(session, len(queue) + 1, len(queue) + 1, active, limit)
 
