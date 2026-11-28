@@ -83,7 +83,48 @@ USER_COLUMNS = {
     "streak": "integer not null default 0",
     "best_streak": "integer not null default 0",
     "last_booking_at": "timestamptz",
+    "freeze_used_at": "timestamptz",      # Streak Freeze reward: when it last saved a streak
 }
+
+
+def _booking_limit_function_body():
+    """BR-04 trigger body. The database only enforces the hard ceiling (BOOSTED_ACTIVE_BOOKINGS);
+    the member's own limit (2, or 3 with the Extra Booking Slot reward) is checked by the API,
+    because it depends on XP. Keep in sync with supabase/schema.sql."""
+    ceiling = int(H.BOOSTED_ACTIVE_BOOKINGS)
+    return f"""
+begin
+  if new.status = 'CONFIRMED' and new.user_id is not null then
+    perform pg_advisory_xact_lock(new.user_id);  -- serialize concurrent bookings of one member
+    if (select count(*) from public.bookings
+        where user_id = new.user_id and status = 'CONFIRMED' and id <> new.id) >= {ceiling} then
+      raise exception 'Booking limit reached: max {ceiling} active bookings per member'
+        using errcode = 'check_violation';
+    end if;
+  end if;
+  return new;
+end;
+"""
+
+
+def _upgrade_booking_limit_trigger(cur):
+    """Raises the ceiling of an existing BR-04 trigger from 2 to BOOSTED_ACTIVE_BOOKINGS.
+    Runs inside a savepoint: if the database user may not replace the function, the app still
+    starts and the old trigger keeps the ceiling at 2 (the 3rd slot is then refused by the DB)."""
+    body = _booking_limit_function_body()
+    cur.execute(
+        """SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = 'public' AND p.proname = 'enforce_booking_limit'"""
+    )
+    row = cur.fetchone()
+    if row is None or row["prosrc"].strip() == body.strip():
+        return   # no trigger function to upgrade, or already up to date
+    try:
+        with cur.connection.transaction():
+            cur.execute("CREATE OR REPLACE FUNCTION public.enforce_booking_limit() "
+                        "RETURNS trigger LANGUAGE plpgsql AS $fn$" + body + "$fn$")
+    except psycopg.Error:
+        pass
 
 
 def _migrate(cur):
@@ -116,6 +157,9 @@ def _migrate(cur):
             )""")
         cur.execute("CREATE INDEX waitlist_queue_idx ON public.waitlist (session_id, created_at, id)")
         cur.execute("ALTER TABLE public.waitlist ENABLE ROW LEVEL SECURITY")
+
+    # Rewards: the Extra Booking Slot needs the BR-04 trigger to allow a 3rd active booking
+    _upgrade_booking_limit_trigger(cur)
 
 
 def _ensure_admin(cur):
@@ -239,7 +283,7 @@ def authenticate_user(email, password):
     user = _find_user("email", (email or "").strip().lower())
     if not user or not H.check_password_hash(user["password_hash"], password or ""):
         return {"success": False, "error": "Invalid email or password."}
-    return {"success": True, "user": H._public_user(user)}
+    return {"success": True, "user": H._public_user(user, H._xp_loader(user))}
 
 
 def get_user_by_id(user_id):
@@ -247,7 +291,19 @@ def get_user_by_id(user_id):
         user_id = int(user_id)
     except (TypeError, ValueError):
         return None
-    return H._public_user(_find_user("id", user_id))
+    user = _find_user("id", user_id)
+    return H._public_user(user, H._xp_loader(user) if user else None)
+
+
+def _user_xp(cur, user_id, best_streak):
+    """XP of a member, read with the cursor of the open transaction."""
+    cur.execute(
+        """SELECT b.status, s.category, s.session_time
+           FROM bookings b JOIN sessions s ON s.id = b.session_id
+           WHERE b.user_id = %s""",
+        (user_id,),
+    )
+    return H._xp_from_rows(_rows(cur.fetchall()), best_streak)
 
 
 # =========================================================================
@@ -328,13 +384,24 @@ def create_booking(session_id, user_id):
             if cur.fetchone():
                 return {"success": False, "error": "You already have a booking for this session."}
 
+            # Gamification state, locked for this transaction (before the insert, whose trigger
+            # takes the member's advisory lock: same lock order as the waitlist promotion)
+            cur.execute("""SELECT streak, best_streak, last_booking_at, freeze_used_at
+                           FROM users WHERE id = %s FOR UPDATE""", (user_id,))
+            urow = _row(cur.fetchone())
+            xp_of = H._memo(lambda: _user_xp(cur, user_id, urow["best_streak"]))
+
             cur.execute(
                 "SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = %s AND status = 'CONFIRMED'",
                 (user_id,),
             )
             active = cur.fetchone()["cnt"]
-            if active >= H.MAX_ACTIVE_BOOKINGS:
-                return {"success": False, "error": H._limit_error(active)}
+            limit = H._booking_limit(active, xp_of)
+            if active >= limit:
+                return {"success": False, "error": H._limit_error(active, limit)}
+
+            # +1 flame (decided before the insert, so XP is the value before this booking)
+            streak, best, freeze_used = H._streak_after_booking(urow, xp_of)
 
             cur.execute("SELECT booking_code FROM bookings")
             booking_code = H._new_booking_code({r["booking_code"] for r in cur.fetchall()})
@@ -347,17 +414,16 @@ def create_booking(session_id, user_id):
             )
             created_at = _to_str(cur.fetchone()["created_at"])
             cur.execute("UPDATE sessions SET booked_count = booked_count + 1 WHERE id = %s", (session_id,))
-
-            # Gamification: +1 flame, in the same transaction
-            cur.execute("SELECT streak, best_streak, last_booking_at FROM users WHERE id = %s FOR UPDATE",
-                        (user_id,))
-            streak, best = H._streak_after_booking(_row(cur.fetchone()))
-            cur.execute("UPDATE users SET streak = %s, best_streak = %s, last_booking_at = now() WHERE id = %s",
-                        (streak, best, user_id))
+            cur.execute(
+                """UPDATE users SET streak = %s, best_streak = %s, last_booking_at = now(),
+                                    freeze_used_at = CASE WHEN %s THEN now() ELSE freeze_used_at END
+                   WHERE id = %s""",
+                (streak, best, freeze_used, user_id),
+            )
             cur.execute("DELETE FROM waitlist WHERE session_id = %s AND user_id = %s", (session_id, user_id))
 
         remaining = session["capacity"] - (session["booked_count"] + 1)
-        return H._booking_result(booking_code, session, user, remaining, created_at, streak, best)
+        return H._booking_result(booking_code, session, user, remaining, created_at, streak, best, freeze_used)
     except psycopg.errors.CheckViolation as e:       # raised by DB triggers / constraints
         return {"success": False, "error": _db_error_message(e)}
     except psycopg.errors.UniqueViolation:
@@ -431,17 +497,20 @@ def _promote_from_waitlist(cur, session_id):
                 (session_id,))
     for entry in cur.fetchall():
         uid = entry["user_id"]
-        cur.execute("SELECT id, full_name, phone, streak, best_streak, last_booking_at FROM users WHERE id = %s FOR UPDATE",
-                    (uid,))
+        cur.execute("""SELECT id, full_name, phone, streak, best_streak, last_booking_at, freeze_used_at
+                       FROM users WHERE id = %s FOR UPDATE""", (uid,))
         user = _row(cur.fetchone())
         cur.execute("SELECT 1 FROM bookings WHERE session_id = %s AND user_id = %s AND status <> 'CANCELLED'",
                     (session_id, uid))
         if not user or cur.fetchone():
             cur.execute("DELETE FROM waitlist WHERE id = %s", (entry["id"],))
             continue
+        xp_of = H._memo(lambda: _user_xp(cur, uid, user["best_streak"]))
         cur.execute("SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = %s AND status = 'CONFIRMED'", (uid,))
-        if cur.fetchone()["cnt"] >= H.MAX_ACTIVE_BOOKINGS:
+        active = cur.fetchone()["cnt"]
+        if active >= H._booking_limit(active, xp_of):
             continue   # at the limit: keeps the place in the queue
+        streak, best, freeze_used = H._streak_after_booking(user, xp_of)
         cur.execute("SELECT booking_code FROM bookings")
         code = H._new_booking_code({r["booking_code"] for r in cur.fetchall()})
         cur.execute(
@@ -450,9 +519,12 @@ def _promote_from_waitlist(cur, session_id):
             (code, session_id, uid, user["full_name"], user["phone"]),
         )
         cur.execute("UPDATE sessions SET booked_count = booked_count + 1 WHERE id = %s", (session_id,))
-        streak, best = H._streak_after_booking(user)
-        cur.execute("UPDATE users SET streak = %s, best_streak = %s, last_booking_at = now() WHERE id = %s",
-                    (streak, best, uid))
+        cur.execute(
+            """UPDATE users SET streak = %s, best_streak = %s, last_booking_at = now(),
+                                freeze_used_at = CASE WHEN %s THEN now() ELSE freeze_used_at END
+               WHERE id = %s""",
+            (streak, best, freeze_used, uid),
+        )
         cur.execute("DELETE FROM waitlist WHERE id = %s", (entry["id"],))
         return {"booking_code": code, "user_id": uid}
     return None
@@ -476,7 +548,13 @@ def join_waitlist(session_id, user_id):
             cur.execute("INSERT INTO waitlist (session_id, user_id) VALUES (%s, %s)", (session_id, user_id))
             cur.execute("SELECT COUNT(*) AS cnt FROM bookings WHERE user_id = %s AND status = 'CONFIRMED'", (user_id,))
             active = cur.fetchone()["cnt"]
-        return H._waitlist_join_result(session, len(queue) + 1, len(queue) + 1, active)
+
+            def xp_of():
+                cur.execute("SELECT best_streak FROM users WHERE id = %s", (user_id,))
+                row = cur.fetchone()
+                return _user_xp(cur, user_id, row["best_streak"] if row else 0)
+            limit = H._booking_limit(active, xp_of)
+        return H._waitlist_join_result(session, len(queue) + 1, len(queue) + 1, active, limit)
     except psycopg.errors.UniqueViolation:
         return {"success": False, "error": "You are already on the waitlist for this session."}
 

@@ -28,7 +28,7 @@ PostgreSQL-базу, которой одинаково пользуются и �
 | :--- | :--- |
 | SES-### | `check (session_code ~ '^SES-[0-9]{3}$')` |
 | Нет овербукинга (FR-03) | `check (booked_count <= capacity)` |
-| Максимум 2 активные брони (BR-04) | триггер `trg_booking_limit` |
+| Максимум 2 активные брони, 3 с наградой Extra Booking Slot (BR-04) | API проверяет лимит участника, триггер `trg_booking_limit` держит потолок 3 |
 | Отмена только в течение 24 ч (BR-05) | триггер `trg_cancel_window` |
 | Одна бронь на тренировку | частичный уникальный индекс `bookings_one_active_per_session` |
 

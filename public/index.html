@@ -54,6 +54,8 @@
             warning: token('warning'),
             flame: token('flame'),
             info: token('info'),
+            frost: token('frost'),
+            gold: token('gold'),
             sidebar: {
               DEFAULT: token('sidebar'),
               foreground: token('sidebar-foreground'),
@@ -111,6 +113,8 @@
       --warning: 0.555 0.163 48.998;
       --flame: 0.553 0.195 38.402;
       --info: 0.546 0.245 262.881;
+      --frost: 0.53 0.12 235;        /* Streak Freeze */
+      --gold: 0.6 0.13 72;           /* Legend (text-safe amber gold) */
 
       /* Workout categories */
       --cat-1: 0.646 0.222 41.116;
@@ -150,6 +154,8 @@
       --warning: 0.828 0.189 84.429;
       --flame: 0.75 0.183 55.934;
       --info: 0.707 0.165 254.624;
+      --frost: 0.78 0.11 225;
+      --gold: 0.84 0.13 86;
 
       --cat-1: 0.705 0.213 47.604;
       --cat-2: 0.712 0.194 13.428;
@@ -248,6 +254,8 @@
     .badge-warning { background: oklch(var(--warning) / 0.1); color: oklch(var(--warning)); border-color: oklch(var(--warning) / 0.22); }
     .badge-flame { background: oklch(var(--flame) / 0.1); color: oklch(var(--flame)); border-color: oklch(var(--flame) / 0.22); }
     .badge-info { background: oklch(var(--info) / 0.1); color: oklch(var(--info)); border-color: oklch(var(--info) / 0.22); }
+    .badge-frost { background: oklch(var(--frost) / 0.1); color: oklch(var(--frost)); border-color: oklch(var(--frost) / 0.25); }
+    .badge-gold { background: oklch(var(--gold) / 0.12); color: oklch(var(--gold)); border-color: oklch(var(--gold) / 0.32); }
     .badge-destructive { background: oklch(var(--destructive) / 0.1); color: oklch(var(--destructive)); border-color: oklch(var(--destructive) / 0.22); }
 
     /* Alert */
@@ -366,6 +374,7 @@
     /* Streak card states */
     .streak-card[data-state="alive"] { border-color: oklch(var(--flame) / 0.3); background-image: linear-gradient(to top, oklch(var(--flame) / 0.08), transparent 75%); }
     .streak-card[data-state="urgent"] { border-color: oklch(var(--destructive) / 0.35); background-image: linear-gradient(to top, oklch(var(--destructive) / 0.08), transparent 75%); }
+    .streak-card[data-state="frozen"] { border-color: oklch(var(--frost) / 0.35); background-image: linear-gradient(to top, oklch(var(--frost) / 0.09), transparent 75%); }
 
     /* Ticket with perforated notches */
     .ticket { position: relative; overflow: hidden; border: 1px solid oklch(var(--border)); border-radius: calc(var(--radius) + 4px); background: oklch(var(--muted) / 0.35); }
@@ -374,11 +383,82 @@
     .ticket-perf::before { left: -1.75rem; }
     .ticket-perf::after { right: -1.75rem; }
 
-    /* Level path stepper */
-    .step-dot { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border-radius: 9999px; border: 1px solid oklch(var(--border)); background: oklch(var(--background)); color: oklch(var(--muted-foreground)); transition: all .3s; }
+    /* ---------- Profile frames: one per level, richer as the level grows ----------
+       The ring is a masked pseudo-element with a transparent gap, so it sits cleanly
+       on any surface (card, sidebar, hover states) in light and dark mode. */
+    @property --frame-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+    .frame { --r: 9999px; --ring: 2px; --gap: 2px; --frame: transparent; position: relative; }
+    .frame::before {
+      content: ""; position: absolute; inset: calc(-1 * (var(--ring) + var(--gap))); padding: var(--ring);
+      border-radius: calc(var(--r) + var(--ring) + var(--gap)); background: var(--frame); pointer-events: none;
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor; mask-composite: exclude;
+    }
+    /* Rookie: a quiet hairline */
+    .frame[data-frame="rookie"] { --ring: 1.5px; --frame: oklch(var(--muted-foreground) / 0.45); }
+    /* Regular: solid forest green */
+    .frame[data-frame="regular"] { --frame: oklch(var(--primary)); }
+    /* Athlete: thicker emerald gradient with a soft glow */
+    .frame[data-frame="athlete"] { --ring: 3px; --frame: linear-gradient(135deg, oklch(0.82 0.15 148), oklch(0.5 0.12 160) 48%, oklch(0.76 0.13 178)); }
+    /* Legend: animated gold-green ring (the gradient is set on ::before so its angle can animate) */
+    .frame[data-frame="legend"] { --ring: 3px; }
+    .frame[data-frame="legend"]::before {
+      background: conic-gradient(from var(--frame-angle), oklch(0.87 0.14 90), oklch(0.96 0.06 100), oklch(0.66 0.15 152),
+                  oklch(0.42 0.1 158), oklch(0.66 0.15 152), oklch(0.96 0.06 100), oklch(0.87 0.14 90));
+      animation: frame-spin 6s linear infinite;
+    }
+    @keyframes frame-spin { to { --frame-angle: 360deg; } }
+
+    .avatar { --r: var(--radius); display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; border-radius: var(--r); background: oklch(var(--primary)); color: oklch(var(--primary-foreground)); font-weight: 600; }
+    .avatar-sm { width: 2rem; height: 2rem; font-size: 0.75rem; }
+    .avatar-lg { --r: 1rem; width: 3.5rem; height: 3.5rem; font-size: 1.125rem; }
+    .avatar[data-frame="athlete"] { box-shadow: 0 6px 18px -8px oklch(0.55 0.14 160 / 0.75); }
+    .avatar[data-frame="legend"] { background: linear-gradient(145deg, #17603e, #09311f); color: oklch(0.93 0.08 95); box-shadow: 0 8px 24px -8px oklch(0.78 0.14 85 / 0.7); }
+    .avatar-crown {
+      position: absolute; top: -0.7rem; right: -0.7rem; display: none; width: 1.5rem; height: 1.5rem; align-items: center; justify-content: center;
+      border-radius: 9999px; background: linear-gradient(145deg, oklch(0.92 0.11 95), oklch(0.74 0.14 76)); color: oklch(0.32 0.06 70);
+      box-shadow: 0 0 0 2px oklch(var(--card)), 0 2px 6px rgb(0 0 0 / 0.2); transform: rotate(14deg);
+    }
+    .avatar-crown svg { width: 0.875rem; height: 0.875rem; }
+    .avatar[data-frame="legend"] .avatar-crown { display: inline-flex; }
+
+    /* Level path stepper (each step previews the frame of that level) */
+    .step-dot { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; border-radius: 9999px; border: 1px solid oklch(var(--border)); background: oklch(var(--background)); color: oklch(var(--muted-foreground)); transition: background-color .3s, color .3s, border-color .3s; }
     .step-dot svg { width: 1rem; height: 1rem; }
-    .step-dot[data-state="reached"] { background: oklch(var(--primary)); border-color: oklch(var(--primary)); color: oklch(var(--primary-foreground)); }
-    .step-dot[data-state="current"] { background: oklch(var(--primary)); border-color: oklch(var(--primary)); color: oklch(var(--primary-foreground)); box-shadow: 0 0 0 4px oklch(var(--primary) / 0.12); }
+    .step-dot[data-state="reached"], .step-dot[data-state="current"] { background: oklch(var(--primary)); border-color: oklch(var(--primary)); color: oklch(var(--primary-foreground)); }
+    .step-dot[data-frame="legend"]:not([data-state="locked"]) { background: linear-gradient(145deg, #17603e, #09311f); border-color: transparent; color: oklch(0.9 0.1 92); }
+    .step-dot[data-state="locked"]::before { opacity: 0.35; }
+
+    /* Rewards: XP track and tiles */
+    .reward-track-bar { position: absolute; left: 0; right: 0; top: 0.625rem; height: 0.5rem; overflow: hidden; border-radius: 9999px;
+      background: linear-gradient(90deg, oklch(var(--primary)) 0%, oklch(var(--primary)) 30%, oklch(0.8 0.14 85) 100%); }
+    .reward-track-rest { position: absolute; top: 0; right: 0; bottom: 0; background: oklch(var(--muted)); box-shadow: inset 0 0 0 1px oklch(var(--border) / 0.6); transition: width .6s cubic-bezier(.16, 1, .3, 1); }
+    .reward-marker { position: absolute; top: 0; display: flex; flex-direction: column; align-items: center; gap: 0.375rem; transform: translateX(-50%); }
+    .reward-marker[data-edge="end"] { align-items: flex-end; transform: translateX(-100%); }
+    .reward-marker-dot { display: inline-flex; width: 1.75rem; height: 1.75rem; align-items: center; justify-content: center; border-radius: 9999px; border: 1px solid oklch(var(--border)); background: oklch(var(--card)); color: oklch(var(--muted-foreground)); box-shadow: var(--shadow-xs); }
+    .reward-marker-dot svg { width: 0.875rem; height: 0.875rem; }
+    .reward-marker-label { font-size: 0.6875rem; line-height: 1rem; white-space: nowrap; color: oklch(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+    .reward-marker-dots { display: flex; gap: 0.25rem; }   /* rewards with the same XP share one mark */
+    .reward-marker-dot[data-state="on"] { border-color: transparent; color: oklch(var(--background)); }
+    .reward-marker[data-state="on"] .reward-marker-label { color: oklch(var(--foreground)); font-weight: 500; }
+    .reward-marker-dot[data-state="on"][data-tone="frost"] { background: oklch(var(--frost)); }
+    .reward-marker-dot[data-state="on"][data-tone="success"] { background: oklch(var(--success)); }
+    .reward-marker-dot[data-state="on"][data-tone="gold"] { background: linear-gradient(145deg, oklch(0.9 0.12 92), oklch(0.72 0.14 75)); color: oklch(0.32 0.06 70); }
+
+    .reward-tile { display: flex; flex-direction: column; border: 1px solid oklch(var(--border)); border-radius: var(--radius); padding: 1rem; transition: border-color .2s, background-color .2s; }
+    .reward-icon { display: inline-flex; width: 2.5rem; height: 2.5rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: var(--radius); background: oklch(var(--muted)); color: oklch(var(--muted-foreground) / 0.8); }
+    .reward-icon svg { width: 1.25rem; height: 1.25rem; }
+    .reward-tile[data-state="on"][data-tone="frost"] { border-color: oklch(var(--frost) / 0.3); background: oklch(var(--frost) / 0.05); }
+    .reward-tile[data-state="on"][data-tone="frost"] .reward-icon { background: oklch(var(--frost) / 0.14); color: oklch(var(--frost)); }
+    .reward-tile[data-state="on"][data-tone="success"] { border-color: oklch(var(--success) / 0.3); background: oklch(var(--success) / 0.05); }
+    .reward-tile[data-state="on"][data-tone="success"] .reward-icon { background: oklch(var(--success) / 0.14); color: oklch(var(--success)); }
+    .reward-tile[data-state="on"][data-tone="gold"] { border-color: oklch(var(--gold) / 0.35); background: linear-gradient(160deg, oklch(var(--gold) / 0.1), oklch(var(--primary) / 0.05)); }
+    .reward-tile[data-state="on"][data-tone="gold"] .reward-icon { background: linear-gradient(145deg, #17603e, #09311f); color: oklch(0.9 0.1 92); }
+
+    /* Level icon tile in the level card */
+    .icon-tile[data-level="regular"] { color: oklch(var(--primary)); }
+    .icon-tile[data-level="athlete"] { color: oklch(var(--success)); border-color: oklch(var(--success) / 0.35); }
+    .icon-tile[data-level="legend"] { background: linear-gradient(145deg, #17603e, #09311f); border-color: oklch(var(--gold) / 0.45); color: oklch(0.9 0.1 92); }
 
     /* Animations */
     @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -490,7 +570,7 @@
           </div>
           <button type="button" id="user-menu-btn" onclick="toggleUserMenu()" aria-haspopup="menu" aria-expanded="false"
                   class="flex w-full items-center gap-2.5 rounded-lg p-2 text-left transition hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <span id="user-initials" class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">--</span>
+            <span id="user-initials" class="avatar avatar-sm frame" data-frame="rookie">--</span>
             <span class="min-w-0 flex-1 leading-tight">
               <span id="user-first-name" class="block truncate text-sm font-medium">--</span>
               <span id="user-level" class="block truncate text-xs text-muted-foreground">Member</span>
@@ -523,7 +603,7 @@
             </div>
 
             <button type="button" id="streak-chip" onclick="switchTab('profile')" class="badge badge-outline hidden h-8 gap-1.5 px-2.5 text-sm font-semibold tabular-nums" title="Booking streak">
-              <i data-icon="flame" id="streak-flame" class="size-4"></i><span id="streak-count">0</span>
+              <span id="streak-icon" class="inline-flex"><i data-icon="flame" class="size-4"></i></span><span id="streak-count">0</span>
             </button>
 
             <div id="header-guest" class="flex items-center gap-1.5 lg:hidden">
@@ -616,7 +696,10 @@
             <section id="tab-profile" class="tab-content hidden space-y-6">
               <div class="card overflow-hidden">
                 <div class="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
-                  <div id="profile-avatar" class="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-primary text-lg font-semibold text-primary-foreground">--</div>
+                  <div id="profile-avatar" class="avatar avatar-lg frame" data-frame="rookie">
+                    <span id="profile-initials">--</span>
+                    <span class="avatar-crown" aria-hidden="true"><i data-icon="crown"></i></span>
+                  </div>
                   <div class="min-w-0 flex-1">
                     <div class="flex flex-wrap items-center gap-2">
                       <h1 id="profile-name" class="truncate text-xl font-semibold tracking-tight">--</h1>
@@ -682,8 +765,8 @@
               </div>
 
               <!-- Level + badges -->
-              <div class="grid grid-cols-1 gap-4 lg:grid-cols-5">
-                <div class="card p-5 lg:col-span-2">
+              <div class="grid grid-cols-1 gap-4 xl:grid-cols-5">
+                <div class="card p-5 xl:col-span-2">
                   <div class="flex items-start justify-between gap-3">
                     <div>
                       <p class="text-sm text-muted-foreground">Current level</p>
@@ -714,7 +797,7 @@
                   </div>
                 </div>
 
-                <div class="card p-5 lg:col-span-3">
+                <div class="card p-5 xl:col-span-3">
                   <div class="flex items-center justify-between">
                     <div>
                       <h2 class="font-semibold">Badges</h2>
@@ -725,6 +808,24 @@
                   <div id="badges-grid" class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div class="skeleton h-24"></div><div class="skeleton h-24"></div><div class="skeleton h-24"></div><div class="skeleton h-24"></div>
                   </div>
+                </div>
+              </div>
+
+              <!-- Rewards: perks that switch on as XP grows -->
+              <div class="card p-5 sm:p-6">
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <h2 class="flex items-center gap-2 font-semibold"><i data-icon="gift" class="size-4 text-gold"></i>Rewards</h2>
+                    <p id="rewards-next" class="mt-0.5 text-sm text-muted-foreground">Perks switch on automatically as your XP grows.</p>
+                  </div>
+                  <span id="rewards-pill" class="badge badge-outline self-start tabular-nums">0 / 3 unlocked</span>
+                </div>
+                <div class="relative mt-6 h-[3.25rem]" aria-hidden="true">
+                  <div class="reward-track-bar"><div id="reward-track-rest" class="reward-track-rest" style="width: 100%"></div></div>
+                  <div id="reward-track-markers"></div>
+                </div>
+                <div id="rewards-grid" class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <div class="skeleton h-32"></div><div class="skeleton h-32"></div><div class="skeleton h-32"></div>
                 </div>
               </div>
 
@@ -752,7 +853,7 @@
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div class="flex gap-3 rounded-xl border p-4">
                   <span class="icon-tile"><i data-icon="scale"></i></span>
-                  <div class="text-sm"><p class="font-medium">Fair limit</p><p class="mt-0.5 text-muted-foreground">Up to <span class="rule-max">2</span> active bookings per member, so popular slots stay open for everyone.</p></div>
+                  <div class="text-sm"><p class="font-medium">Fair limit</p><p id="rule-limit-text" class="mt-0.5 text-muted-foreground">Up to <span class="rule-max">2</span> active bookings per member (3 from 1000 XP), so popular slots stay open for everyone.</p></div>
                 </div>
                 <div class="flex gap-3 rounded-xl border p-4">
                   <span class="icon-tile"><i data-icon="timer"></i></span>
@@ -760,7 +861,7 @@
                 </div>
                 <div class="flex gap-3 rounded-xl border p-4">
                   <span class="icon-tile"><i data-icon="flame" class="text-flame"></i></span>
-                  <div class="text-sm"><p class="font-medium">Keep the streak</p><p class="mt-0.5 text-muted-foreground">Each booking adds a flame. No new booking within 24 h resets it; cancelling takes the flame back.</p></div>
+                  <div class="text-sm"><p class="font-medium">Keep the streak</p><p class="mt-0.5 text-muted-foreground">Each booking adds a flame. No new booking within 24 h resets it, unless a Streak Freeze (500 XP) saves the day. Cancelling takes the flame back.</p></div>
                 </div>
               </div>
             </section>
@@ -1233,6 +1334,7 @@
     let bookingRules = { active_count: 0, max_active_bookings: 2, cancel_window_hours: 24 };
     let pendingSessionId = null;   // session the guest wanted to book before logging in
     let streakDeadline = null;     // client-side timestamp (ms) when the streak expires
+    let streakRefreshPending = false;   // asked the server whether a Streak Freeze took over
     let openDialogs = [];
     let confirmResolver = null;
 
@@ -1246,7 +1348,11 @@
     const TAB_TITLES = { sessions: 'Schedule', profile: 'My bookings', reception: 'Reception', admin: 'Sessions', security: 'Backups', network: 'System' };
     const CATEGORIES = ['CrossFit', 'Boxing', 'Strength', 'Pilates', 'HIIT Cardio'];
     const CATEGORY_TONE = { 'CrossFit': '--cat-1', 'Boxing': '--cat-2', 'Strength': '--cat-3', 'Pilates': '--cat-4', 'HIIT Cardio': '--cat-5' };
-    const LEVEL_ICONS = { rookie: 'sprout', regular: 'dumbbell', athlete: 'trophy' };
+    const LEVEL_ICONS = { rookie: 'sprout', regular: 'dumbbell', athlete: 'trophy', legend: 'crown' };
+    // Every level unlocks a profile frame (styles: .frame[data-frame=...])
+    const FRAME_NAMES = { rookie: 'Classic frame', regular: 'Forest frame', athlete: 'Emerald frame', legend: 'Gold-green frame' };
+    const REWARD_ICONS = { streak_freeze: 'snowflake', extra_slot: 'ticket-plus', legend: 'crown' };
+    const REWARD_TONE = { streak_freeze: 'frost', extra_slot: 'success', legend: 'gold' };
     const BADGE_ICONS = { first_workout: 'target', on_fire: 'flame', explorer: 'compass', early_bird: 'sunrise' };
     const STATUS_META = {
       CONFIRMED: { label: 'Confirmed', icon: 'clock', tone: 'text-info' },
@@ -1738,37 +1844,63 @@
       if (!currentUser) return;
       currentUser.streak = data.streak || 0;
       currentUser.best_streak = data.best_streak || 0;
+      currentUser.streak_frozen = !!data.streak_frozen;
+      if ('freeze_used_at' in data) currentUser.freeze_used_at = data.freeze_used_at;
       const secs = data.streak_seconds_left || 0;
       streakDeadline = currentUser.streak > 0 && secs > 0 ? Date.now() + secs * 1000 : null;
+      streakRefreshPending = false;
       renderStreak();
+    }
+
+    // A ready Streak Freeze will keep the streak alive when the current window ends
+    function freezeCanSave() {
+      return !!(currentUser && !currentUser.streak_frozen && myProgress && myProgress.freeze && myProgress.freeze.ready);
     }
 
     function renderStreak() {
       if (!currentUser) return;
       let streak = currentUser.streak || 0;
-      if (streakDeadline && Date.now() > streakDeadline) { streak = 0; streakDeadline = null; currentUser.streak = 0; }
+      if (streakDeadline && Date.now() > streakDeadline && !streakRefreshPending) {
+        if (freezeCanSave()) {
+          streakRefreshPending = true;   // the server now reports the streak as frozen
+          refreshMe();
+        } else {
+          streak = 0; streakDeadline = null; currentUser.streak = 0; currentUser.streak_frozen = false;
+        }
+      }
       const alive = streak > 0;
-      const left = alive ? streakDeadline - Date.now() : 0;
-      const urgent = alive && left < 3 * 3600 * 1000;
+      const left = alive && streakDeadline ? Math.max(0, streakDeadline - Date.now()) : 0;
+      const frozen = alive && !!currentUser.streak_frozen;
+      const covered = alive && !frozen && freezeCanSave();          // the freeze is the safety net
+      const urgent = alive && left < 3 * 3600 * 1000 && !covered;
+      const t = formatTimeLeft(left);
 
       const chip = $('streak-chip');
-      chip.className = `badge ${alive ? (urgent ? 'badge-destructive' : 'badge-flame') : 'badge-outline text-muted-foreground'} inline-flex h-8 gap-1.5 px-2.5 text-sm font-semibold tabular-nums`;
+      const tone = frozen ? 'badge-frost' : alive ? (urgent ? 'badge-destructive' : 'badge-flame') : 'badge-outline text-muted-foreground';
+      chip.className = `badge ${tone} inline-flex h-8 gap-1.5 px-2.5 text-sm font-semibold tabular-nums`;
+      $('streak-icon').innerHTML = icon(frozen ? 'snowflake' : 'flame', 'size-4');
       $('streak-count').textContent = streak;
-      chip.title = alive
-        ? `Booking streak: ${streak}. Book again within ${formatTimeLeft(left)} to keep it.`
-        : 'No active streak. Book a session to light a flame.';
+      chip.title = frozen
+        ? `Streak ${streak} is frozen. Book within ${t} to keep it.`
+        : alive
+          ? `Booking streak: ${streak}. Book again within ${t} to keep it.${covered ? ' A Streak Freeze is ready as backup.' : ''}`
+          : 'No active streak. Book a session to light a flame.';
       chip.setAttribute('aria-label', chip.title);
 
       const card = $('streak-card');
-      card.dataset.state = alive ? (urgent ? 'urgent' : 'alive') : 'off';
+      card.dataset.state = frozen ? 'frozen' : alive ? (urgent ? 'urgent' : 'alive') : 'off';
       $('profile-streak').textContent = streak;
       $('profile-best-streak').textContent = currentUser.best_streak || 0;
-      $('profile-streak-flame').className = alive ? (urgent ? 'text-destructive' : 'text-flame') : 'text-muted-foreground/60';
+      const flame = $('profile-streak-flame');
+      flame.innerHTML = icon(frozen ? 'snowflake' : 'flame', 'size-6');
+      flame.className = frozen ? 'text-frost' : alive ? (urgent ? 'text-destructive' : 'text-flame') : 'text-muted-foreground/60';
       const note = $('profile-streak-note');
-      note.textContent = alive
-        ? `Book within ${formatTimeLeft(left)} to keep it going.`
-        : (currentUser.best_streak ? 'Streak lost. Book a session to start a new one.' : 'Book a session to light your first flame.');
-      note.className = `mt-1.5 text-xs ${urgent ? 'font-medium text-destructive' : 'text-muted-foreground'}`;
+      note.textContent = frozen
+        ? `Streak Freeze is holding it. Book within ${t}.`
+        : alive
+          ? (covered ? `Book within ${t}. Freeze ready as backup.` : `Book within ${t} to keep it going.`)
+          : (currentUser.best_streak ? 'Streak lost. Book a session to start a new one.' : 'Book a session to light your first flame.');
+      note.className = `mt-1.5 text-xs ${frozen ? 'font-medium text-frost' : urgent ? 'font-medium text-destructive' : 'text-muted-foreground'}`;
     }
 
     async function refreshMe() {
@@ -1779,6 +1911,7 @@
         setStreak(json.data);
         if (json.progress) setProgress(json.progress);
       } catch (e) { console.error(e); }
+      finally { streakRefreshPending = false; }   // a failed check is retried on the next tick
     }
 
     setInterval(renderStreak, 60000);   // keep the countdown fresh
@@ -1796,11 +1929,97 @@
       renderProgress();
       if (!prev) return null;
       const before = new Set(prev.badges.filter(b => b.unlocked).map(b => b.id));
+      const rewardsBefore = new Set((prev.rewards || []).filter(r => r.unlocked).map(r => r.key));
+      const levelUp = p.level.number > prev.level.number ? p.level : null;
       return {
         xpGained: p.xp - prev.xp,
-        levelUp: p.level.number > prev.level.number ? p.level : null,
+        levelUp,
         newBadges: p.badges.filter(b => b.unlocked && !before.has(b.id)),
+        // Legend status already shows as "Level up: Legend"
+        newRewards: (p.rewards || []).filter(r => r.unlocked && !rewardsBefore.has(r.key) && !(levelUp && r.key === 'legend')),
       };
+    }
+
+    // Toasts for unlocks that happen outside a booking (e.g. after a reception check-in)
+    function announceGains(gains) {
+      if (!gains) return;
+      if (gains.levelUp) {
+        toast({ title: `Level up: ${gains.levelUp.name}`, description: `${FRAME_NAMES[gains.levelUp.key] || 'New frame'} unlocked for your profile.`, type: 'success', duration: 6000 });
+      }
+      gains.newRewards.forEach(r => toast({ title: `Reward unlocked: ${r.name}`, description: r.description, type: 'success', duration: 6000 }));
+    }
+
+    function frameName(key) { return FRAME_NAMES[key] || 'Profile frame'; }
+
+    function rewardTile(r, p) {
+      const tone = REWARD_TONE[r.key] || 'success';
+      let badge, foot;
+      if (!r.unlocked) {
+        const pct = Math.round(Math.min(p.xp, r.min_xp) / r.min_xp * 100);
+        badge = `<span class="badge badge-outline tabular-nums text-muted-foreground">${icon('lock', 'size-3')}${r.min_xp} XP</span>`;
+        foot = `<div class="mt-auto flex items-center gap-2.5 pt-3">
+                  <div class="progress flex-1"><div style="width: ${pct}%"></div></div>
+                  <span class="text-xs tabular-nums text-muted-foreground">${r.xp_to_unlock} XP to go</span>
+                </div>`;
+      } else if (r.key === 'streak_freeze') {
+        const f = p.freeze || {};
+        if (currentUser && currentUser.streak_frozen && currentUser.streak > 0) {
+          badge = `<span class="badge badge-frost">${icon('shield-check', 'size-3')}Protecting</span>`;
+          foot = `Holding your streak of ${currentUser.streak} right now. Book a class to keep it.`;
+        } else if (f.ready) {
+          badge = `<span class="badge badge-frost">${icon('circle-check', 'size-3')}Ready</span>`;
+          foot = 'If you miss a day, your streak survives.';
+        } else {
+          badge = `<span class="badge badge-secondary">${icon('hourglass', 'size-3')}Recharging</span>`;
+          foot = `Saved your streak on ${fmtStamp(f.used_at)}. Ready again ${fmtStamp(f.ready_at)}.`;
+        }
+        foot = `<p class="mt-auto pt-3 text-xs font-medium text-frost">${esc(foot)}</p>`;
+      } else if (r.key === 'extra_slot') {
+        badge = `<span class="badge badge-success">${icon('circle-check', 'size-3')}Active</span>`;
+        foot = `<p class="mt-auto pt-3 text-xs font-medium text-success">You can hold ${p.booking_limit} bookings at once.</p>`;
+      } else {
+        badge = `<span class="badge badge-gold">${icon('sparkles', 'size-3')}Unlocked</span>`;
+        foot = `<p class="mt-auto pt-3 text-xs font-medium text-gold">Crown and gold-green frame are on your profile.</p>`;
+      }
+      return `
+        <div class="reward-tile" data-tone="${tone}" data-state="${r.unlocked ? 'on' : 'off'}">
+          <div class="flex items-start justify-between gap-3">
+            <span class="reward-icon">${icon(REWARD_ICONS[r.key] || 'gift')}</span>
+            ${badge}
+          </div>
+          <p class="mt-3 text-sm font-medium leading-snug">${esc(r.name)}</p>
+          <p class="mt-0.5 text-xs text-muted-foreground">${esc(r.description)}</p>
+          ${foot}
+        </div>`;
+    }
+
+    function renderRewards(p) {
+      if (!p.rewards) return;
+      const max = Math.max(...p.rewards.map(r => r.min_xp));
+      const pct = Math.min(100, p.xp / max * 100);
+      $('reward-track-rest').style.width = `${100 - pct}%`;
+      // One mark per XP threshold: rewards that unlock at the same XP sit side by side
+      const groups = [];
+      p.rewards.forEach(r => {
+        const g = groups.find(x => x.xp === r.min_xp);
+        if (g) g.items.push(r); else groups.push({ xp: r.min_xp, items: [r] });
+      });
+      $('reward-track-markers').innerHTML = groups.map(g => {
+        const left = g.xp / max * 100;
+        const dots = g.items.map(r =>
+          `<span class="reward-marker-dot" data-tone="${REWARD_TONE[r.key] || 'success'}" data-state="${r.unlocked ? 'on' : 'off'}" title="${esc(r.name)}">${icon(REWARD_ICONS[r.key] || 'gift')}</span>`).join('');
+        return `
+          <div class="reward-marker" data-state="${g.items.some(r => r.unlocked) ? 'on' : 'off'}"
+               ${left >= 100 ? 'data-edge="end"' : ''} style="left: ${left}%">
+            <span class="reward-marker-dots">${dots}</span>
+            <span class="reward-marker-label">${g.xp} XP</span>
+          </div>`;
+      }).join('');
+      $('rewards-pill').textContent = `${p.rewards_unlocked} / ${p.rewards.length} unlocked`;
+      $('rewards-next').textContent = p.next_reward
+        ? `Next: ${p.next_reward.name} at ${p.next_reward.min_xp} XP · ${p.next_reward.xp_to_unlock} XP to go`
+        : 'Every reward unlocked. Legendary!';
+      $('rewards-grid').innerHTML = p.rewards.map(r => rewardTile(r, p)).join('');
     }
 
     function renderProgress() {
@@ -1809,36 +2028,50 @@
       if (!p || !currentUser) { chipLevel.textContent = 'Member'; return; }
       chipLevel.textContent = `${p.level.name} · ${p.xp} XP`;
 
-      $('profile-level-badge').innerHTML = `${levelIcon(p.level, 'size-3')}${esc(p.level.name)}`;
+      // Profile frames: sidebar avatar + profile avatar wear the frame of the current level
+      const key = p.level.key;
+      $('user-initials').dataset.frame = key;
+      $('profile-avatar').dataset.frame = key;
+      $('profile-avatar').title = `${frameName(key)} · ${p.level.name}`;
+
+      const levelBadge = $('profile-level-badge');
+      levelBadge.className = `badge ${key === 'legend' ? 'badge-gold' : 'badge-outline'}`;
+      levelBadge.innerHTML = `${levelIcon(p.level, 'size-3')}${esc(p.level.name)}`;
+      levelBadge.title = frameName(key);
       $('profile-xp').textContent = `${p.xp} XP`;
       $('profile-xp-sub').textContent = p.next_level ? `${p.xp_to_next} XP to ${p.next_level.name}` : 'Max level reached';
       $('profile-level-xp-badge').textContent = `${p.xp} XP`;
       $('profile-level-icon').innerHTML = levelIcon(p.level);
+      $('profile-level-icon').dataset.level = key;
       $('profile-level-name').textContent = p.level.name;
-      $('profile-level-number').textContent = `Level ${p.level.number} of ${p.levels.length}`;
+      $('profile-level-number').textContent = `Level ${p.level.number} of ${p.levels.length} · ${frameName(key)}`;
       $('profile-level-bar').style.width = `${p.level_percent}%`;
       $('profile-level-next').textContent = p.next_level
         ? `${p.xp - p.level.min_xp} / ${p.next_level.min_xp - p.level.min_xp} XP · ${p.xp_to_next} XP to ${p.next_level.name}`
-        : 'Max level reached. You are a true athlete!';
+        : 'Max level reached. You are a Legend!';
       $('xp-rule-booking').textContent = p.rules.xp_per_booking;
       $('xp-rule-attendance').textContent = p.rules.xp_per_attendance;
       $('xp-rule-badge').textContent = p.rules.xp_per_badge;
 
+      // Level path: each step previews the frame that level unlocks
       $('level-path').innerHTML = p.levels.map((lvl, i) => {
         const reached = p.xp >= lvl.min_xp;
         const current = lvl.key === p.level.key;
         const nextReached = i + 1 < p.levels.length && p.xp >= p.levels[i + 1].min_xp;
         const isLast = i === p.levels.length - 1;
         return `
-          <li class="flex ${isLast ? '' : 'flex-1'} items-start">
-            <div class="flex w-16 flex-col items-center gap-1.5 text-center">
-              <span class="step-dot" data-state="${current ? 'current' : reached ? 'reached' : 'locked'}">${levelIcon(lvl)}</span>
-              <span class="text-xs font-medium ${reached ? '' : 'text-muted-foreground'}">${esc(lvl.name)}</span>
+          <li class="flex ${isLast ? '' : 'flex-1'} min-w-0 items-start">
+            <div class="flex w-14 shrink-0 flex-col items-center gap-1.5 text-center" title="${esc(frameName(lvl.key))}${reached ? '' : ` · unlocks at ${lvl.min_xp} XP`}">
+              <span class="step-dot frame" data-frame="${lvl.key}" data-state="${current ? 'current' : reached ? 'reached' : 'locked'}">${levelIcon(lvl)}</span>
+              <span class="text-xs font-medium ${current ? 'text-primary' : reached ? '' : 'text-muted-foreground'}">${esc(lvl.name)}</span>
               <span class="text-[11px] tabular-nums text-muted-foreground">${lvl.min_xp} XP</span>
             </div>
-            ${isLast ? '' : `<div class="mt-[1.0625rem] h-0.5 flex-1 rounded-full ${nextReached ? 'bg-primary' : 'bg-border'}"></div>`}
+            ${isLast ? '' : `<div class="mx-0.5 mt-[1.0625rem] h-0.5 min-w-2 flex-1 rounded-full ${nextReached ? 'bg-primary' : 'bg-border'}"></div>`}
           </li>`;
       }).join('');
+
+      renderRewards(p);
+      renderStreak();   // the "freeze ready" safety net depends on progress
 
       const total = p.badges.length;
       $('profile-badges-total').textContent = `${p.badges_unlocked} / ${total}`;
@@ -1872,6 +2105,9 @@
         const best = bookingData.streak >= bookingData.best_streak && bookingData.streak > 1;
         items.push(`<span class="badge badge-flame">${icon('flame', 'size-3')}Streak ${bookingData.streak}${best ? ' · personal best' : ''}</span>`);
       }
+      if (bookingData && bookingData.streak_freeze_used) {
+        items.push(`<span class="badge badge-frost">${icon('snowflake', 'size-3')}Freeze saved your streak</span>`);
+      }
       if (gains && gains.xpGained > 0) {
         items.push(`<span class="badge badge-success">${icon('zap', 'size-3')}+${gains.xpGained} XP${gains.multiplier > 1 ? ` · ${gains.multiplier}× quiet hours` : ''}</span>`);
       }
@@ -1880,6 +2116,8 @@
       }
       if (gains) gains.newBadges.forEach(b => items.push(
         `<span class="badge badge-warning">${BADGE_ICONS[b.id] ? icon(BADGE_ICONS[b.id], 'size-3') : esc(b.icon)}New badge: ${esc(b.name)}</span>`));
+      if (gains && gains.newRewards) gains.newRewards.forEach(r => items.push(
+        `<span class="badge badge-${REWARD_TONE[r.key] || 'success'}">${icon(REWARD_ICONS[r.key] || 'gift', 'size-3')}Reward: ${esc(r.name)}</span>`));
       box.innerHTML = items.join('');
       box.classList.toggle('hidden', !items.length);
       box.classList.toggle('flex', items.length > 0);
@@ -1896,7 +2134,7 @@
         myBookings = json.data;
         bookingRules = json.rules;
         myWaitlist = json.waitlist || [];
-        setProgress(json.progress);
+        announceGains(setProgress(json.progress));
         renderSessions();
         renderProfile();
         renderMyWaitlist();
@@ -1919,7 +2157,7 @@
 
     function renderProfile() {
       if (!currentUser) return;
-      $('profile-avatar').textContent = initials(currentUser.full_name);
+      $('profile-initials').textContent = initials(currentUser.full_name);
       $('profile-name').textContent = currentUser.full_name;
       $('profile-email').textContent = currentUser.email;
       $('profile-phone').textContent = currentUser.phone;
@@ -1938,6 +2176,12 @@
       $('profile-limit-note').className = `mt-2 text-xs ${atLimit ? 'font-medium text-destructive' : 'text-muted-foreground'}`;
       document.querySelectorAll('.rule-max').forEach(el => el.textContent = max_active_bookings);
       document.querySelectorAll('.rule-window').forEach(el => el.textContent = cancel_window_hours);
+      const boosted = bookingRules.base_active_bookings && max_active_bookings > bookingRules.base_active_bookings;
+      const slot = myProgress && myProgress.rewards ? myProgress.rewards.find(r => r.key === 'extra_slot') : null;
+      const slotHint = slot ? ` (${myProgress.rules.boosted_booking_limit} from ${slot.min_xp} XP)` : '';
+      $('rule-limit-text').textContent = boosted
+        ? `Up to ${max_active_bookings} active bookings for you, thanks to the Extra Booking Slot reward.`
+        : `Up to ${max_active_bookings} active bookings per member${slotHint}, so popular slots stay open for everyone.`;
 
       const navCount = $('nav-count-profile');
       navCount.textContent = active_count;
