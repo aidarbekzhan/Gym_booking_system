@@ -150,6 +150,9 @@ def api_get_sessions():
     for s in sessions:
         # Quiet hours: sessions starting 12:00-16:59 give x2 XP
         s["xp_multiplier"] = database.xp_multiplier(s["session_time"])
+        # Started classes cannot be booked; ended ones no longer hold anyone's booking slot
+        s["started"] = database.session_started(s["session_date"], s["session_time"])
+        s["ended"] = database.session_ended(s["session_date"], s["session_time"])
     return jsonify({
         "status": "success",
         "count": len(sessions),
@@ -246,8 +249,10 @@ def api_me():
 def api_my_bookings():
     """Profile: the member's bookings, active count vs limit, and cancel eligibility."""
     bookings = database.get_user_bookings(g.user["id"])
-    active = sum(1 for b in bookings if b["status"] == "CONFIRMED")
-    progress = database.compute_progress(bookings, g.user.get("best_streak", 0), g.user.get("freeze_used_at"))
+    # BR-04: a booking stops counting once its class is over
+    active = sum(1 for b in bookings if b["status"] == "CONFIRMED" and not b.get("session_over"))
+    progress = database.compute_progress(bookings, g.user.get("best_streak", 0), g.user.get("freeze_used_at"),
+                                         is_admin=g.user.get("role") == "admin")
     return jsonify({
         "status": "success",
         "data": bookings,

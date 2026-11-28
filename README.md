@@ -90,7 +90,8 @@
 | Rule | Description | Enforced in |
 | :--- | :--- | :--- |
 | **FR-03** | No overbooking: `booked_count ≤ capacity` | API transaction + DB `CHECK` |
-| **BR-04** | A member may hold at most **2 active (CONFIRMED) bookings** at the same time (**3** with the *Extra Booking Slot* reward, 1000+ XP) | `create_booking()` + DB trigger (ceiling 3) |
+| **BR-04** | A member may hold at most **2 active (CONFIRMED) bookings** at the same time (**3** with the *Extra Booking Slot* reward, 1000+ XP). A booking stops counting once its class is over (60 min after the start), so members never have to cancel past classes | `create_booking()` + DB trigger (ceiling 3) |
+| **BR-08** | A class that has already started cannot be booked, cancelled or waitlisted; finished bookings show as *Finished* | API + schedule UI |
 | **BR-05** | A booking can be cancelled only **within 24 hours after it was made**; cancelling frees the seat | `cancel_booking()` |
 | **BR-06** | Only the owner can cancel a booking; cancelled bookings cannot be checked in | API + reception |
 | **BR-07** | Staff functions (reception, session management, backups, system, demo reset) are available only to the **admin** role | API `require_admin` (HTTP 403) + hidden UI tabs |
@@ -134,6 +135,8 @@ are needed and the same logic works on SQLite, the serverless store and Supabase
 | 💪 Regular | 100 | Forest: solid green ring |
 | 🏆 Athlete | 300 | Emerald: thick gradient ring with a soft glow |
 | 👑 Legend | 1000 | Gold-green: animated ring, crown badge, gold initials on a dark green avatar |
+
+The **admin** always has the top level (Legend) and every reward.
 
 Each level unlocks its **profile frame**: the avatar in the profile and in the sidebar wears the frame of the
 current level, and the level path previews every frame (locked ones are dimmed).
