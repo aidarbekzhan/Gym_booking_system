@@ -115,6 +115,14 @@
 * Marked on the schedule with *⚡ x2 XP · quiet hours*; the ticket shows `+40 XP (⚡ x2 quiet hours)`.
 * Business value: gamification moves members from the overcrowded evening peak into empty afternoon slots.
 
+### 🌐 Languages
+The interface is available in **English, Русский and Қазақша**. The switcher is in the header (EN / RU / KZ);
+the choice is saved in the browser, and on the first visit the language follows the browser settings.
+* Translations live in [`public/i18n.js`](public/i18n.js): English text is the key, so a missing translation simply stays English.
+* Server messages (errors, confirmations) are translated on the page by patterns, so the API stays in English.
+* Russian plural forms (*1 занятие / 3 занятия / 11 занятий*) and dates in the chosen language; Kazakh dates are formatted
+  by hand because many browsers ship without Kazakh locale data.
+
 ### 🕔 Time zone
 All times are in gym local time **UTC+5** (Kazakhstan), even though Vercel servers run in UTC.
 Override with the `APP_UTC_OFFSET` environment variable if needed.
