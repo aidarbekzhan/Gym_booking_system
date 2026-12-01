@@ -200,6 +200,28 @@ def api_create_session():
     return jsonify({"status": "success", "message": result["message"]}), 201
 
 
+@app.route("/api/sessions/<int:session_id>/resume", methods=["POST"])
+@require_admin
+def api_resume_session(session_id):
+    """Admin: a finished class gets a fresh run today (optional new time "HH:MM")."""
+    data = request.get_json(silent=True) or {}
+    result = database.resume_session(session_id, data.get("session_time") or None)
+    if not result["success"]:
+        return jsonify({"status": "error", "message": result["error"]}), 400
+    return jsonify({"status": "success", "message": result["message"],
+                    "data": {"session_id": result["session_id"]}})
+
+
+@app.route("/api/sessions/<int:session_id>/delete", methods=["POST"])
+@require_admin
+def api_delete_session(session_id):
+    """Admin: removes a session from the schedule (booking history is kept)."""
+    result = database.delete_session(session_id)
+    if not result["success"]:
+        return jsonify({"status": "error", "message": result["error"]}), 400
+    return jsonify({"status": "success", "message": result["message"]})
+
+
 @app.route("/api/auth/register", methods=["POST"])
 def api_register():
     """Creates a member account and logs the member in."""

@@ -77,6 +77,7 @@
   </script>
   <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="/i18n.js"></script>
 
   <style>
     /* ============================================================
@@ -611,6 +612,14 @@
               <button type="button" onclick="openAuthModal('register')" class="btn btn-primary btn-sm">Sign up</button>
             </div>
 
+            <!-- Language: English / Русский / Қазақша -->
+            <div id="lang-switch" class="relative">
+              <button type="button" id="lang-btn" onclick="toggleLangMenu()" class="btn btn-ghost btn-sm h-8 gap-1.5 px-1.5 sm:px-2" aria-haspopup="menu" aria-expanded="false" aria-label="Language" title="Language">
+                <i data-icon="languages" class="hidden sm:block"></i><span id="lang-code" class="text-xs font-semibold tabular-nums">EN</span>
+              </button>
+              <div id="lang-menu" class="menu absolute right-0 top-full z-50 mt-1.5 hidden w-40" role="menu" aria-label="Language"></div>
+            </div>
+
             <button type="button" onclick="toggleTheme()" class="btn btn-ghost btn-icon btn-sm" aria-label="Toggle dark mode" title="Toggle theme">
               <i data-icon="moon" class="dark:hidden"></i><i data-icon="sun" class="hidden dark:block"></i>
             </button>
@@ -1035,7 +1044,7 @@
                 </div>
                 <div class="overflow-x-auto">
                   <table class="data-table">
-                    <thead><tr><th>Code</th><th>Class</th><th>Category</th><th>When</th><th class="w-48">Capacity</th><th class="text-right">Waitlist</th></tr></thead>
+                    <thead><tr><th>Code</th><th>Class</th><th>Category</th><th>When</th><th>Capacity</th><th class="text-right">Waitlist</th><th class="text-right">Actions</th></tr></thead>
                     <tbody id="admin-sessions-body"></tbody>
                   </table>
                 </div>
@@ -1160,7 +1169,7 @@
   </div>
 
   <!-- Toasts -->
-  <div id="toaster" aria-live="polite" aria-atomic="false"></div>
+  <div id="toaster" aria-live="polite" aria-atomic="false" data-i18n-skip></div>
 
   <!-- ======================= BOOKING DIALOG ======================= -->
   <div id="booking-modal" class="dialog hidden" role="dialog" aria-modal="true" aria-labelledby="modal-session-title">
@@ -1307,6 +1316,45 @@
     </div>
   </div>
 
+  <!-- ======================= RESUME SESSION DIALOG (admin) ======================= -->
+  <div id="resume-modal" class="dialog hidden" role="dialog" aria-modal="true" aria-labelledby="resume-heading">
+    <div class="dialog-overlay" onclick="closeResumeModal()"></div>
+    <div class="dialog-panel max-w-md" tabindex="-1">
+      <button type="button" class="dialog-close" onclick="closeResumeModal()" aria-label="Close"><i data-icon="x"></i></button>
+      <div class="space-y-1.5 pr-8">
+        <h2 id="resume-heading" class="text-lg font-semibold tracking-tight">Resume session</h2>
+        <p class="text-sm text-muted-foreground">The class is put back on today's schedule with all spots free, so members can book it again. Bookings of the finished class stay in members' history.</p>
+      </div>
+
+      <form onsubmit="submitResume(event)" class="mt-5 space-y-4">
+        <input type="hidden" id="resume-session-id">
+        <div class="rounded-lg border p-4">
+          <div class="flex items-center gap-2">
+            <span id="resume-session-category" class="badge badge-outline">--</span>
+            <span id="resume-session-code" class="font-mono text-xs text-muted-foreground">SES-101</span>
+          </div>
+          <p id="resume-session-title" class="mt-2 font-semibold leading-snug">--</p>
+          <p id="resume-session-trainer" class="text-sm text-muted-foreground">--</p>
+        </div>
+        <dl class="divide-y rounded-lg border text-sm">
+          <div class="flex items-center justify-between gap-4 px-4 py-2.5"><dt class="flex items-center gap-2 text-muted-foreground"><i data-icon="calendar" class="size-4"></i>Date</dt><dd id="resume-date" class="font-medium">--</dd></div>
+          <div class="flex items-center justify-between gap-4 px-4 py-2.5"><dt class="flex items-center gap-2 text-muted-foreground"><i data-icon="users" class="size-4"></i>Capacity</dt><dd id="resume-capacity" class="font-medium tabular-nums">--</dd></div>
+        </dl>
+        <div class="field">
+          <label class="label" for="resume-time">Start time today</label>
+          <input type="time" id="resume-time" required class="input tabular-nums" data-autofocus>
+          <p class="text-xs text-muted-foreground">Must be later than the current time (Almaty, UTC+5).</p>
+        </div>
+        <div id="resume-error" class="alert alert-destructive hidden" role="alert"><i data-icon="circle-alert"></i><p></p></div>
+
+        <div class="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+          <button type="button" onclick="closeResumeModal()" class="btn btn-outline">Cancel</button>
+          <button type="submit" id="btn-resume-session" class="btn btn-primary" data-busy-text="Resuming…"><i data-icon="rotate-ccw"></i>Resume today</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ======================= CONFIRM DIALOG ======================= -->
   <div id="confirm-modal" class="dialog hidden" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
     <div class="dialog-overlay" onclick="resolveConfirm(false)"></div>
@@ -1411,13 +1459,13 @@
     function appToday() { return new Date(Date.now() + APP_UTC_OFFSET_H * 3600e3).toISOString().slice(0, 10); }
     function parseDay(d) { const [y, m, dd] = String(d).split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)); }
     function fmtDay(d, opts) {
-      try { return parseDay(d).toLocaleDateString('en-US', Object.assign({ timeZone: 'UTC' }, opts)); } catch (e) { return d; }
+      try { return I18N.formatDate(parseDay(d), opts); } catch (e) { return d; }
     }
     const fmtDayLong = (d) => fmtDay(d, { weekday: 'long', month: 'long', day: 'numeric' });
     const fmtDayShort = (d) => fmtDay(d, { weekday: 'short', month: 'short', day: 'numeric' });
     function relDay(d) {
       const diff = Math.round((parseDay(d) - parseDay(appToday())) / 864e5);
-      return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : '';
+      return diff === 0 ? t('Today') : diff === 1 ? t('Tomorrow') : '';
     }
     function fmtStamp(ts) {
       if (!ts) return '—';
@@ -1427,21 +1475,22 @@
     function fmtDuration(sec) {
       sec = Math.max(0, Math.round(sec || 0));
       const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
-      if (d) return `${d}d ${h}h`;
-      if (h) return `${h}h ${m}m`;
-      if (m) return `${m}m ${s}s`;
-      return `${s}s`;
+      const u = I18N.units();
+      if (d) return `${d}${u.sep}${u.d} ${h}${u.sep}${u.h}`;
+      if (h) return `${h}${u.sep}${u.h} ${m}${u.sep}${u.m}`;
+      if (m) return `${m}${u.sep}${u.m} ${s}${u.sep}${u.s}`;
+      return `${s}${u.sep}${u.s}`;
     }
     function formatTimeLeft(ms) {
       const totalMin = Math.max(0, Math.floor(ms / 60000));
       const h = Math.floor(totalMin / 60), m = totalMin % 60;
-      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+      const u = I18N.units();
+      return h > 0 ? `${h}${u.sep}${u.h} ${m}${u.sep}${u.m}` : `${m}${u.sep}${u.m}`;
     }
-    const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 
     function statusBadge(status) {
       const m = STATUS_META[status] || STATUS_META.CONFIRMED;
-      return `<span class="badge badge-outline text-muted-foreground">${icon(m.icon, 'size-3 ' + m.tone)}${m.label}</span>`;
+      return `<span class="badge badge-outline text-muted-foreground">${icon(m.icon, 'size-3 ' + m.tone)}${t(m.label)}</span>`;
     }
 
     // Disables a button and shows a spinner while an async action runs
@@ -1451,7 +1500,7 @@
       btn.dataset.busy = '1';
       btn.disabled = true;
       const original = btn.innerHTML;
-      btn.innerHTML = icon('loader-circle', 'size-4 animate-spin') + `<span>${esc(btn.dataset.busyText || 'Please wait…')}</span>`;
+      btn.innerHTML = icon('loader-circle', 'size-4 animate-spin') + `<span>${esc(t(btn.dataset.busyText || 'Please wait…'))}</span>`;
       try { return await fn(); }
       finally { btn.disabled = false; delete btn.dataset.busy; btn.innerHTML = original; }
     }
@@ -1528,7 +1577,7 @@
     }
 
     // Promise-based replacement for window.confirm()
-    function confirmDialog({ title, description, confirmText = 'Confirm', cancelText = 'Cancel', destructive = true }) {
+    function confirmDialog({ title, description, confirmText = t('Confirm'), cancelText = t('Cancel'), destructive = true }) {
       $('confirm-title').textContent = title;
       $('confirm-desc').textContent = description;
       const ok = $('confirm-ok');
@@ -1582,10 +1631,10 @@
       el.innerHTML = `
         ${icon(meta[0], 'size-4 mt-0.5 shrink-0 ' + meta[1])}
         <div class="min-w-0 flex-1">
-          <p class="font-medium">${esc(title)}</p>
-          ${description ? `<p class="mt-0.5 text-muted-foreground">${esc(description)}</p>` : ''}
+          <p class="font-medium">${esc(tr(title))}</p>
+          ${description ? `<p class="mt-0.5 text-muted-foreground">${esc(tr(description))}</p>` : ''}
         </div>
-        <button type="button" class="toast-close" aria-label="Dismiss">${icon('x', 'size-3.5')}</button>`;
+        <button type="button" class="toast-close" aria-label="${esc(t('Dismiss'))}">${icon('x', 'size-3.5')}</button>`;
       host.appendChild(el);
       while (host.children.length > 4) host.firstElementChild.remove();
       const remove = () => {
@@ -1603,8 +1652,54 @@
       toast({ title: message, description, type });
     }
 
+    // ---------------- LANGUAGE ----------------
+    function renderLangMenu() {
+      const cur = I18N.lang;
+      $('lang-code').textContent = I18N.LANGS[cur].short;
+      $('lang-menu').innerHTML = Object.entries(I18N.LANGS).map(([code, l]) => `
+        <button type="button" role="menuitemradio" aria-checked="${code === cur}" class="menu-item" onclick="setLanguage('${code}')">
+          <span class="w-6 text-xs font-semibold text-muted-foreground">${l.short}</span><span class="flex-1">${l.label}</span>${code === cur ? icon('check', 'size-4') : ''}
+        </button>`).join('');
+    }
+
+    function toggleLangMenu(force) {
+      const menu = $('lang-menu');
+      const open = typeof force === 'boolean' ? force : menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !open);
+      $('lang-btn').setAttribute('aria-expanded', String(open));
+    }
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#lang-switch')) toggleLangMenu(false);
+    });
+
+    // Re-renders everything that is drawn from JavaScript in the new language
+    function setLanguage(code) {
+      toggleLangMenu(false);
+      if (code === I18N.lang) return;
+      I18N.setLang(code);
+      I18N.translateStatic();
+      renderLangMenu();
+      const tab = currentTab();
+      $('page-title').textContent = t(TAB_TITLES[tab]);
+      document.title = `${t(TAB_TITLES[tab])} · Gym Booking`;
+      setAuthMode(authMode);
+      renderCategoryFilter();
+      if (sessionsLoaded) renderSessions(); else renderAdminSessions();
+      renderBookings();
+      if (lastBackups) renderBackups(lastBackups);
+      validateSessionCodeUI($('new-session-code').value);
+      renderProgress();
+      renderProfile();
+      renderMyWaitlist();
+      renderStreak();
+      checkHealth();
+    }
+
     // ---------------- INIT ----------------
     document.addEventListener('DOMContentLoaded', async () => {
+      I18N.translateStatic();
+      document.title = `${t(TAB_TITLES.sessions)} · Gym Booking`;
+      renderLangMenu();
       hydrateIcons();
       closeSidebar();
       renderCategoryFilter();
@@ -1648,8 +1743,8 @@
         if (btn.dataset.tab === tabId) btn.setAttribute('aria-current', 'page');
         else btn.removeAttribute('aria-current');
       });
-      $('page-title').textContent = TAB_TITLES[tabId];
-      document.title = `${TAB_TITLES[tabId]} · Gym Booking`;
+      $('page-title').textContent = t(TAB_TITLES[tabId]);
+      document.title = `${t(TAB_TITLES[tabId])} · Gym Booking`;
       try { history.replaceState(null, '', tabId === 'sessions' ? location.pathname + location.search : `#${tabId}`); } catch (e) { /* file:// */ }
 
       closeSidebar();
@@ -1739,19 +1834,21 @@
 
     function logout() {
       applyLoggedOut();
-      showToast('You have been logged out.', 'info');
+      showToast(t('You have been logged out.'), 'info');
     }
 
+    let authMode = 'login';
     function setAuthMode(mode) {
+      authMode = mode;
       const isLogin = mode === 'login';
       $('login-form').classList.toggle('hidden', !isLogin);
       $('register-form').classList.toggle('hidden', isLogin);
       $('auth-tab-login').setAttribute('aria-selected', String(isLogin));
       $('auth-tab-register').setAttribute('aria-selected', String(!isLogin));
-      $('auth-title').textContent = isLogin ? 'Welcome back' : 'Create your account';
+      $('auth-title').textContent = isLogin ? t('Welcome back') : t('Create your account');
       $('auth-subtitle').textContent = isLogin
-        ? 'Log in to manage your bookings.'
-        : 'Book classes and track your progress.';
+        ? t('Log in to manage your bookings.')
+        : t('Book classes and track your progress.');
     }
 
     function openAuthModal(mode) {
@@ -1777,7 +1874,7 @@
       const show = input.type === 'password';
       input.type = show ? 'text' : 'password';
       btn.innerHTML = icon(show ? 'eye-off' : 'eye', 'size-4');
-      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      btn.setAttribute('aria-label', show ? t('Hide password') : t('Show password'));
     }
 
     async function handleAuthResponse(res) {
@@ -1794,7 +1891,7 @@
           openBookingModal(sid);
         }
       } else {
-        showToast(data.message || 'Request failed', true);
+        showToast(data.message || t('Request failed'), true);
       }
     }
 
@@ -1813,7 +1910,7 @@
           await handleAuthResponse(res);
           if (res.ok) $('login-password').value = '';
         } catch (err) {
-          showToast('Network failure', true, 'Check your connection and try again.');
+          showToast(t('Network failure'), true, t('Check your connection and try again.'));
         }
       });
     }
@@ -1835,7 +1932,7 @@
           await handleAuthResponse(res);
           if (res.ok) $('register-form').reset();
         } catch (err) {
-          showToast('Network failure', true, 'Check your connection and try again.');
+          showToast(t('Network failure'), true, t('Check your connection and try again.'));
         }
       });
     }
@@ -1874,7 +1971,7 @@
       const frozen = alive && !!currentUser.streak_frozen;
       const covered = alive && !frozen && freezeCanSave();          // the freeze is the safety net
       const urgent = alive && left < 3 * 3600 * 1000 && !covered;
-      const t = formatTimeLeft(left);
+      const left_ = formatTimeLeft(left);
 
       const chip = $('streak-chip');
       const tone = frozen ? 'badge-frost' : alive ? (urgent ? 'badge-destructive' : 'badge-flame') : 'badge-outline text-muted-foreground';
@@ -1882,10 +1979,10 @@
       $('streak-icon').innerHTML = icon(frozen ? 'snowflake' : 'flame', 'size-4');
       $('streak-count').textContent = streak;
       chip.title = frozen
-        ? `Streak ${streak} is frozen. Book within ${t} to keep it.`
+        ? t('Streak {n} is frozen. Book within {t} to keep it.', { n: streak, t: left_ })
         : alive
-          ? `Booking streak: ${streak}. Book again within ${t} to keep it.${covered ? ' A Streak Freeze is ready as backup.' : ''}`
-          : 'No active streak. Book a session to light a flame.';
+          ? t('Booking streak: {n}. Book again within {t} to keep it.', { n: streak, t: left_ }) + (covered ? ' ' + t('A Streak Freeze is ready as backup.') : '')
+          : t('No active streak. Book a session to light a flame.');
       chip.setAttribute('aria-label', chip.title);
 
       const card = $('streak-card');
@@ -1897,10 +1994,10 @@
       flame.className = frozen ? 'text-frost' : alive ? (urgent ? 'text-destructive' : 'text-flame') : 'text-muted-foreground/60';
       const note = $('profile-streak-note');
       note.textContent = frozen
-        ? `Streak Freeze is holding it. Book within ${t}.`
+        ? t('Streak Freeze is holding it. Book within {t}.', { t: left_ })
         : alive
-          ? (covered ? `Book within ${t}. Freeze ready as backup.` : `Book within ${t} to keep it going.`)
-          : (currentUser.best_streak ? 'Streak lost. Book a session to start a new one.' : 'Book a session to light your first flame.');
+          ? (covered ? t('Book within {t}. Freeze ready as backup.', { t: left_ }) : t('Book within {t} to keep it going.', { t: left_ }))
+          : (currentUser.best_streak ? t('Streak lost. Book a session to start a new one.') : t('Book a session to light your first flame.'));
       note.className = `mt-1.5 text-xs ${frozen ? 'font-medium text-frost' : urgent ? 'font-medium text-destructive' : 'text-muted-foreground'}`;
     }
 
@@ -1945,12 +2042,12 @@
     function announceGains(gains) {
       if (!gains) return;
       if (gains.levelUp) {
-        toast({ title: `Level up: ${gains.levelUp.name}`, description: `${FRAME_NAMES[gains.levelUp.key] || 'New frame'} unlocked for your profile.`, type: 'success', duration: 6000 });
+        toast({ title: t('Level up: {name}', { name: t(gains.levelUp.name) }), description: t('{frame} unlocked for your profile.', { frame: t(FRAME_NAMES[gains.levelUp.key] || 'New frame') }), type: 'success', duration: 6000 });
       }
-      gains.newRewards.forEach(r => toast({ title: `Reward unlocked: ${r.name}`, description: r.description, type: 'success', duration: 6000 }));
+      gains.newRewards.forEach(r => toast({ title: t('Reward unlocked: {name}', { name: t(r.name) }), description: t(r.description), type: 'success', duration: 6000 }));
     }
 
-    function frameName(key) { return FRAME_NAMES[key] || 'Profile frame'; }
+    function frameName(key) { return t(FRAME_NAMES[key] || 'Profile frame'); }
 
     function rewardTile(r, p) {
       const tone = REWARD_TONE[r.key] || 'success';
@@ -1960,27 +2057,27 @@
         badge = `<span class="badge badge-outline tabular-nums text-muted-foreground">${icon('lock', 'size-3')}${r.min_xp} XP</span>`;
         foot = `<div class="mt-auto flex items-center gap-2.5 pt-3">
                   <div class="progress flex-1"><div style="width: ${pct}%"></div></div>
-                  <span class="text-xs tabular-nums text-muted-foreground">${r.xp_to_unlock} XP to go</span>
+                  <span class="text-xs tabular-nums text-muted-foreground">${t('{n} XP to go', { n: r.xp_to_unlock })}</span>
                 </div>`;
       } else if (r.key === 'streak_freeze') {
         const f = p.freeze || {};
         if (currentUser && currentUser.streak_frozen && currentUser.streak > 0) {
-          badge = `<span class="badge badge-frost">${icon('shield-check', 'size-3')}Protecting</span>`;
-          foot = `Holding your streak of ${currentUser.streak} right now. Book a class to keep it.`;
+          badge = `<span class="badge badge-frost">${icon('shield-check', 'size-3')}${t('Protecting')}</span>`;
+          foot = t('Holding your streak of {n} right now. Book a class to keep it.', { n: currentUser.streak });
         } else if (f.ready) {
-          badge = `<span class="badge badge-frost">${icon('circle-check', 'size-3')}Ready</span>`;
-          foot = 'If you miss a day, your streak survives.';
+          badge = `<span class="badge badge-frost">${icon('circle-check', 'size-3')}${t('Ready')}</span>`;
+          foot = t('If you miss a day, your streak survives.');
         } else {
-          badge = `<span class="badge badge-secondary">${icon('hourglass', 'size-3')}Recharging</span>`;
-          foot = `Saved your streak on ${fmtStamp(f.used_at)}. Ready again ${fmtStamp(f.ready_at)}.`;
+          badge = `<span class="badge badge-secondary">${icon('hourglass', 'size-3')}${t('Recharging')}</span>`;
+          foot = t('Saved your streak on {used}. Ready again {ready}.', { used: fmtStamp(f.used_at), ready: fmtStamp(f.ready_at) });
         }
         foot = `<p class="mt-auto pt-3 text-xs font-medium text-frost">${esc(foot)}</p>`;
       } else if (r.key === 'extra_slot') {
-        badge = `<span class="badge badge-success">${icon('circle-check', 'size-3')}Active</span>`;
-        foot = `<p class="mt-auto pt-3 text-xs font-medium text-success">You can hold ${p.booking_limit} bookings at once.</p>`;
+        badge = `<span class="badge badge-success">${icon('circle-check', 'size-3')}${t('Active')}</span>`;
+        foot = `<p class="mt-auto pt-3 text-xs font-medium text-success">${t('You can hold {n} bookings at once.', { n: p.booking_limit })}</p>`;
       } else {
-        badge = `<span class="badge badge-gold">${icon('sparkles', 'size-3')}Unlocked</span>`;
-        foot = `<p class="mt-auto pt-3 text-xs font-medium text-gold">Crown and gold-green frame are on your profile.</p>`;
+        badge = `<span class="badge badge-gold">${icon('sparkles', 'size-3')}${t('Unlocked')}</span>`;
+        foot = `<p class="mt-auto pt-3 text-xs font-medium text-gold">${t('Crown and gold-green frame are on your profile.')}</p>`;
       }
       return `
         <div class="reward-tile" data-tone="${tone}" data-state="${r.unlocked ? 'on' : 'off'}">
@@ -1988,8 +2085,8 @@
             <span class="reward-icon">${icon(REWARD_ICONS[r.key] || 'gift')}</span>
             ${badge}
           </div>
-          <p class="mt-3 text-sm font-medium leading-snug">${esc(r.name)}</p>
-          <p class="mt-0.5 text-xs text-muted-foreground">${esc(r.description)}</p>
+          <p class="mt-3 text-sm font-medium leading-snug">${esc(t(r.name))}</p>
+          <p class="mt-0.5 text-xs text-muted-foreground">${esc(t(r.description))}</p>
           ${foot}
         </div>`;
     }
@@ -2008,7 +2105,7 @@
       $('reward-track-markers').innerHTML = groups.map(g => {
         const left = g.xp / max * 100;
         const dots = g.items.map(r =>
-          `<span class="reward-marker-dot" data-tone="${REWARD_TONE[r.key] || 'success'}" data-state="${r.unlocked ? 'on' : 'off'}" title="${esc(r.name)}">${icon(REWARD_ICONS[r.key] || 'gift')}</span>`).join('');
+          `<span class="reward-marker-dot" data-tone="${REWARD_TONE[r.key] || 'success'}" data-state="${r.unlocked ? 'on' : 'off'}" title="${esc(t(r.name))}">${icon(REWARD_ICONS[r.key] || 'gift')}</span>`).join('');
         return `
           <div class="reward-marker" data-state="${g.items.some(r => r.unlocked) ? 'on' : 'off'}"
                ${left >= 100 ? 'data-edge="end"' : ''} style="left: ${left}%">
@@ -2016,40 +2113,40 @@
             <span class="reward-marker-label">${g.xp} XP</span>
           </div>`;
       }).join('');
-      $('rewards-pill').textContent = `${p.rewards_unlocked} / ${p.rewards.length} unlocked`;
+      $('rewards-pill').textContent = t('{a} / {b} unlocked', { a: p.rewards_unlocked, b: p.rewards.length });
       $('rewards-next').textContent = p.next_reward
-        ? `Next: ${p.next_reward.name} at ${p.next_reward.min_xp} XP · ${p.next_reward.xp_to_unlock} XP to go`
-        : 'Every reward unlocked. Legendary!';
+        ? t('Next: {name} at {xp} XP · {left} XP to go', { name: t(p.next_reward.name), xp: p.next_reward.min_xp, left: p.next_reward.xp_to_unlock })
+        : t('Every reward unlocked. Legendary!');
       $('rewards-grid').innerHTML = p.rewards.map(r => rewardTile(r, p)).join('');
     }
 
     function renderProgress() {
       const p = myProgress;
       const chipLevel = $('user-level');
-      if (!p || !currentUser) { chipLevel.textContent = 'Member'; return; }
-      chipLevel.textContent = `${p.level.name} · ${p.xp} XP`;
+      if (!p || !currentUser) { chipLevel.textContent = t('Member'); return; }
+      chipLevel.textContent = `${t(p.level.name)} · ${p.xp} XP`;
 
       // Profile frames: sidebar avatar + profile avatar wear the frame of the current level
       const key = p.level.key;
       $('user-initials').dataset.frame = key;
       $('profile-avatar').dataset.frame = key;
-      $('profile-avatar').title = `${frameName(key)} · ${p.level.name}`;
+      $('profile-avatar').title = `${frameName(key)} · ${t(p.level.name)}`;
 
       const levelBadge = $('profile-level-badge');
       levelBadge.className = `badge ${key === 'legend' ? 'badge-gold' : 'badge-outline'}`;
-      levelBadge.innerHTML = `${levelIcon(p.level, 'size-3')}${esc(p.level.name)}`;
+      levelBadge.innerHTML = `${levelIcon(p.level, 'size-3')}${esc(t(p.level.name))}`;
       levelBadge.title = frameName(key);
       $('profile-xp').textContent = `${p.xp} XP`;
-      $('profile-xp-sub').textContent = p.next_level ? `${p.xp_to_next} XP to ${p.next_level.name}` : 'Max level reached';
+      $('profile-xp-sub').textContent = p.next_level ? t('{n} XP to {level}', { n: p.xp_to_next, level: t(p.next_level.name) }) : t('Max level reached');
       $('profile-level-xp-badge').textContent = `${p.xp} XP`;
       $('profile-level-icon').innerHTML = levelIcon(p.level);
       $('profile-level-icon').dataset.level = key;
-      $('profile-level-name').textContent = p.level.name;
-      $('profile-level-number').textContent = `Level ${p.level.number} of ${p.levels.length} · ${frameName(key)}`;
+      $('profile-level-name').textContent = t(p.level.name);
+      $('profile-level-number').textContent = t('Level {n} of {total} · {frame}', { n: p.level.number, total: p.levels.length, frame: frameName(key) });
       $('profile-level-bar').style.width = `${p.level_percent}%`;
       $('profile-level-next').textContent = p.next_level
-        ? `${p.xp - p.level.min_xp} / ${p.next_level.min_xp - p.level.min_xp} XP · ${p.xp_to_next} XP to ${p.next_level.name}`
-        : 'Max level reached. You are a Legend!';
+        ? t('{a} / {b} XP · {left} XP to {level}', { a: p.xp - p.level.min_xp, b: p.next_level.min_xp - p.level.min_xp, left: p.xp_to_next, level: t(p.next_level.name) })
+        : t('Max level reached. You are a Legend!');
       $('xp-rule-booking').textContent = p.rules.xp_per_booking;
       $('xp-rule-attendance').textContent = p.rules.xp_per_attendance;
       $('xp-rule-badge').textContent = p.rules.xp_per_badge;
@@ -2062,9 +2159,9 @@
         const isLast = i === p.levels.length - 1;
         return `
           <li class="flex ${isLast ? '' : 'flex-1'} min-w-0 items-start">
-            <div class="flex w-14 shrink-0 flex-col items-center gap-1.5 text-center" title="${esc(frameName(lvl.key))}${reached ? '' : ` · unlocks at ${lvl.min_xp} XP`}">
+            <div class="flex w-14 shrink-0 flex-col items-center gap-1.5 text-center" title="${esc(frameName(lvl.key))}${reached ? '' : ` · ${esc(t('unlocks at {xp} XP', { xp: lvl.min_xp }))}`}">
               <span class="step-dot frame" data-frame="${lvl.key}" data-state="${current ? 'current' : reached ? 'reached' : 'locked'}">${levelIcon(lvl)}</span>
-              <span class="text-xs font-medium ${current ? 'text-primary' : reached ? '' : 'text-muted-foreground'}">${esc(lvl.name)}</span>
+              <span class="text-xs font-medium ${current ? 'text-primary' : reached ? '' : 'text-muted-foreground'}">${esc(t(lvl.name))}</span>
               <span class="text-[11px] tabular-nums text-muted-foreground">${lvl.min_xp} XP</span>
             </div>
             ${isLast ? '' : `<div class="mx-0.5 mt-[1.0625rem] h-0.5 min-w-2 flex-1 rounded-full ${nextReached ? 'bg-primary' : 'bg-border'}"></div>`}
@@ -2076,8 +2173,8 @@
 
       const total = p.badges.length;
       $('profile-badges-total').textContent = `${p.badges_unlocked} / ${total}`;
-      $('profile-badges-count').textContent = p.badges_unlocked === total ? 'All badges unlocked' : `${total - p.badges_unlocked} left to unlock`;
-      $('profile-badges-pill').textContent = `${p.badges_unlocked} / ${total} unlocked`;
+      $('profile-badges-count').textContent = p.badges_unlocked === total ? t('All badges unlocked') : tp('{n} left to unlock', total - p.badges_unlocked);
+      $('profile-badges-pill').textContent = t('{a} / {b} unlocked', { a: p.badges_unlocked, b: total });
       $('badges-grid').innerHTML = p.badges.map(b => {
         const pct = Math.round(b.progress / b.target * 100);
         const ic = BADGE_ICONS[b.id] ? icon(BADGE_ICONS[b.id], 'size-5') : `<span class="text-lg">${esc(b.icon)}</span>`;
@@ -2085,10 +2182,10 @@
           <div class="flex gap-3 rounded-lg border p-4 ${b.unlocked ? 'border-warning/30 bg-warning/[0.06]' : ''}">
             <div class="flex size-10 shrink-0 items-center justify-center rounded-lg ${b.unlocked ? 'bg-warning/15 text-warning' : 'bg-muted text-muted-foreground/70'}">${ic}</div>
             <div class="min-w-0 flex-1">
-              <p class="text-sm font-medium leading-snug">${esc(b.name)}</p>
-              <p class="mt-0.5 text-xs text-muted-foreground">${esc(b.description)}</p>
+              <p class="text-sm font-medium leading-snug">${esc(t(b.name))}</p>
+              <p class="mt-0.5 text-xs text-muted-foreground">${esc(t(b.description))}</p>
               ${b.unlocked
-                ? `<p class="mt-2 inline-flex items-center gap-1 text-xs font-medium text-warning">${icon('circle-check', 'size-3.5')}Unlocked</p>`
+                ? `<p class="mt-2 inline-flex items-center gap-1 text-xs font-medium text-warning">${icon('circle-check', 'size-3.5')}${t('Unlocked')}</p>`
                 : `<div class="mt-2.5 flex items-center gap-2.5">
                      <div class="progress flex-1"><div style="width: ${pct}%"></div></div>
                      <span class="text-xs tabular-nums text-muted-foreground">${b.progress}/${b.target}</span>
@@ -2104,21 +2201,21 @@
       const items = [];
       if (bookingData && bookingData.streak) {
         const best = bookingData.streak >= bookingData.best_streak && bookingData.streak > 1;
-        items.push(`<span class="badge badge-flame">${icon('flame', 'size-3')}Streak ${bookingData.streak}${best ? ' · personal best' : ''}</span>`);
+        items.push(`<span class="badge badge-flame">${icon('flame', 'size-3')}${t('Streak {n}', { n: bookingData.streak })}${best ? ' · ' + t('personal best') : ''}</span>`);
       }
       if (bookingData && bookingData.streak_freeze_used) {
-        items.push(`<span class="badge badge-frost">${icon('snowflake', 'size-3')}Freeze saved your streak</span>`);
+        items.push(`<span class="badge badge-frost">${icon('snowflake', 'size-3')}${t('Freeze saved your streak')}</span>`);
       }
       if (gains && gains.xpGained > 0) {
-        items.push(`<span class="badge badge-success">${icon('zap', 'size-3')}+${gains.xpGained} XP${gains.multiplier > 1 ? ` · ${gains.multiplier}× quiet hours` : ''}</span>`);
+        items.push(`<span class="badge badge-success">${icon('zap', 'size-3')}+${gains.xpGained} XP${gains.multiplier > 1 ? ` · ${t('{n}× quiet hours', { n: gains.multiplier })}` : ''}</span>`);
       }
       if (gains && gains.levelUp) {
-        items.push(`<span class="badge badge-primary">${levelIcon(gains.levelUp, 'size-3')}Level up: ${esc(gains.levelUp.name)}</span>`);
+        items.push(`<span class="badge badge-primary">${levelIcon(gains.levelUp, 'size-3')}${esc(t('Level up: {name}', { name: t(gains.levelUp.name) }))}</span>`);
       }
       if (gains) gains.newBadges.forEach(b => items.push(
-        `<span class="badge badge-warning">${BADGE_ICONS[b.id] ? icon(BADGE_ICONS[b.id], 'size-3') : esc(b.icon)}New badge: ${esc(b.name)}</span>`));
+        `<span class="badge badge-warning">${BADGE_ICONS[b.id] ? icon(BADGE_ICONS[b.id], 'size-3') : esc(b.icon)}${esc(t('New badge: {name}', { name: t(b.name) }))}</span>`));
       if (gains && gains.newRewards) gains.newRewards.forEach(r => items.push(
-        `<span class="badge badge-${REWARD_TONE[r.key] || 'success'}">${icon(REWARD_ICONS[r.key] || 'gift', 'size-3')}Reward: ${esc(r.name)}</span>`));
+        `<span class="badge badge-${REWARD_TONE[r.key] || 'success'}">${icon(REWARD_ICONS[r.key] || 'gift', 'size-3')}${esc(t('Reward: {name}', { name: t(r.name) }))}</span>`));
       box.innerHTML = items.join('');
       box.classList.toggle('hidden', !items.length);
       box.classList.toggle('flex', items.length > 0);
@@ -2146,7 +2243,7 @@
                                                && b.source === 'WAITLIST' && b.status !== 'CANCELLED');
         if (promoted.length) {
           const b = promoted[0];
-          toast({ title: 'A spot opened up!', description: `You are now booked for ${b.session_code} (${b.booking_code}).`, type: 'success', duration: 7000 });
+          toast({ title: t('A spot opened up!'), description: t('You are now booked for {code} ({booking}).', { code: b.session_code, booking: b.booking_code }), type: 'success', duration: 7000 });
           refreshMe();       // streak +1
           fetchSessions();
         }
@@ -2163,7 +2260,7 @@
       $('profile-email').textContent = currentUser.email;
       $('profile-phone').textContent = currentUser.phone;
       const since = String(currentUser.created_at || '').split(' ')[0];
-      $('profile-since').textContent = since ? `Member since ${fmtDay(since, { month: 'short', year: 'numeric' })}` : 'Member';
+      $('profile-since').textContent = since ? t('Member since {date}', { date: fmtDay(since, { month: 'short', year: 'numeric' }) }) : t('Member');
 
       const { active_count, max_active_bookings, cancel_window_hours } = bookingRules;
       $('profile-active').textContent = active_count;
@@ -2172,17 +2269,17 @@
       $('profile-limit-bar').style.width = `${Math.min(100, Math.round(active_count / max_active_bookings * 100))}%`;
       $('profile-limit-progress').dataset.tone = atLimit ? 'destructive' : '';
       $('profile-limit-note').textContent = atLimit
-        ? 'Limit reached. Cancel or attend a session to book again.'
-        : `You can book ${plural(max_active_bookings - active_count, 'more session')} right now.`;
+        ? t('Limit reached. Cancel a booking or wait until a class is over.')
+        : tp('You can book {n} more sessions right now.', max_active_bookings - active_count);
       $('profile-limit-note').className = `mt-2 text-xs ${atLimit ? 'font-medium text-destructive' : 'text-muted-foreground'}`;
       document.querySelectorAll('.rule-max').forEach(el => el.textContent = max_active_bookings);
       document.querySelectorAll('.rule-window').forEach(el => el.textContent = cancel_window_hours);
       const boosted = bookingRules.base_active_bookings && max_active_bookings > bookingRules.base_active_bookings;
       const slot = myProgress && myProgress.rewards ? myProgress.rewards.find(r => r.key === 'extra_slot') : null;
-      const slotHint = slot ? ` (${myProgress.rules.boosted_booking_limit} from ${slot.min_xp} XP)` : '';
+      const slotHint = slot ? t(' ({n} from {xp} XP)', { n: myProgress.rules.boosted_booking_limit, xp: slot.min_xp }) : '';
       $('rule-limit-text').textContent = boosted
-        ? `Up to ${max_active_bookings} active bookings for you, thanks to the Extra Booking Slot reward. A booking frees its slot once the class is over.`
-        : `Up to ${max_active_bookings} active bookings per member${slotHint}. A booking frees its slot once the class is over.`;
+        ? t('Up to {n} active bookings for you, thanks to the Extra Booking Slot reward. A booking frees its slot once the class is over.', { n: max_active_bookings })
+        : t('Up to {n} active bookings per member{hint}. A booking frees its slot once the class is over.', { n: max_active_bookings, hint: slotHint });
 
       const navCount = $('nav-count-profile');
       navCount.textContent = active_count;
@@ -2194,9 +2291,9 @@
           <tr><td colspan="6">
             <div class="flex flex-col items-center py-10 text-center">
               <div class="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">${icon('ticket', 'size-5')}</div>
-              <p class="mt-3 text-sm font-medium">No bookings yet</p>
-              <p class="mt-1 text-sm text-muted-foreground">Pick a class on the schedule to get your first ticket.</p>
-              <button type="button" onclick="switchTab('sessions')" class="btn btn-outline btn-sm mt-4">${icon('calendar-days')}Browse schedule</button>
+              <p class="mt-3 text-sm font-medium">${t('No bookings yet')}</p>
+              <p class="mt-1 text-sm text-muted-foreground">${t('Pick a class on the schedule to get your first ticket.')}</p>
+              <button type="button" onclick="switchTab('sessions')" class="btn btn-outline btn-sm mt-4">${icon('calendar-days')}${t('Browse schedule')}</button>
             </div>
           </td></tr>`;
         return;
@@ -2204,14 +2301,14 @@
 
       tbody.innerHTML = myBookings.map(b => {
         const finished = b.status === 'CONFIRMED' && b.session_over;   // no longer counts toward the limit
-        const ticketBtn = `<button type="button" onclick="showTicketFromProfile('${esc(b.booking_code)}')" class="btn btn-outline btn-xs w-7 px-0" title="Show QR ticket" aria-label="Show QR ticket for ${esc(b.booking_code)}">${icon('qr-code')}</button>`;
+        const ticketBtn = `<button type="button" onclick="showTicketFromProfile('${esc(b.booking_code)}')" class="btn btn-outline btn-xs w-7 px-0" title="${esc(t('Show QR ticket'))}" aria-label="${esc(t('Show QR ticket for {code}', { code: b.booking_code }))}">${icon('qr-code')}</button>`;
         let action;
         if (b.can_cancel) {
-          action = `<div class="flex items-center justify-end gap-1">${ticketBtn}<button type="button" onclick="cancelMyBooking('${esc(b.booking_code)}')" class="btn btn-ghost-destructive btn-xs">Cancel</button></div>`;
+          action = `<div class="flex items-center justify-end gap-1">${ticketBtn}<button type="button" onclick="cancelMyBooking('${esc(b.booking_code)}')" class="btn btn-ghost-destructive btn-xs">${t('Cancel')}</button></div>`;
         } else if (finished) {
           action = `<span class="text-muted-foreground">—</span>`;
         } else if (b.status === 'CONFIRMED') {
-          action = `<div class="flex items-center justify-end gap-1">${ticketBtn}<span class="inline-flex size-7 items-center justify-center text-muted-foreground" title="${esc(b.cancel_block_reason || 'Cancellation window closed')}" aria-label="Cancellation window closed">${icon('lock', 'size-3.5')}</span></div>`;
+          action = `<div class="flex items-center justify-end gap-1">${ticketBtn}<span class="inline-flex size-7 items-center justify-center text-muted-foreground" title="${esc(tr(b.cancel_block_reason) || t('Cancellation window closed'))}" aria-label="${esc(t('Cancellation window closed'))}">${icon('lock', 'size-3.5')}</span></div>`;
         } else {
           action = `<span class="text-muted-foreground">—</span>`;
         }
@@ -2219,7 +2316,7 @@
           <tr class="${b.status === 'CANCELLED' || finished ? 'opacity-60' : ''}">
             <td class="whitespace-nowrap">
               <span class="font-mono text-[13px] font-medium">${esc(b.booking_code)}</span>
-              ${b.source === 'WAITLIST' ? `<div class="mt-1"><span class="badge badge-warning px-1.5 py-0 text-[11px]">${icon('hourglass', 'size-3')}via waitlist</span></div>` : ''}
+              ${b.source === 'WAITLIST' ? `<div class="mt-1"><span class="badge badge-warning px-1.5 py-0 text-[11px]">${icon('hourglass', 'size-3')}${t('via waitlist')}</span></div>` : ''}
             </td>
             <td class="min-w-[10rem]">
               <p class="font-medium leading-snug">${esc(b.session_title)}</p>
@@ -2229,7 +2326,7 @@
             <td class="whitespace-nowrap tabular-nums">
               <p class="text-muted-foreground">${esc(fmtStamp(b.created_at))}</p>
               ${b.status === 'CONFIRMED' && !finished
-                ? `<p class="text-xs ${b.can_cancel ? 'text-foreground' : 'text-muted-foreground line-through decoration-muted-foreground/50'}">cancel by ${esc(fmtStamp(b.cancel_deadline))}</p>`
+                ? `<p class="text-xs ${b.can_cancel ? 'text-foreground' : 'text-muted-foreground line-through decoration-muted-foreground/50'}">${esc(t('cancel by {date}', { date: fmtStamp(b.cancel_deadline) }))}</p>`
                 : ''}
             </td>
             <td>${statusBadge(finished ? 'FINISHED' : b.status)}</td>
@@ -2240,12 +2337,12 @@
 
     async function cancelMyBooking(code) {
       const b = myBookings.find(x => x.booking_code === code);
-      const label = b ? `${b.session_title} on ${fmtDayShort(b.session_date)} at ${b.session_time}` : code;
+      const label = b ? t('{title} on {date} at {time}', { title: b.session_title, date: fmtDayShort(b.session_date), time: b.session_time }) : code;
       const ok = await confirmDialog({
-        title: 'Cancel this booking?',
-        description: `${code} · ${label}. Your spot is released to the next person on the waitlist.`,
-        confirmText: 'Cancel booking',
-        cancelText: 'Keep booking',
+        title: t('Cancel this booking?'),
+        description: t('{code} · {label}. Your spot is released to the next person on the waitlist.', { code, label }),
+        confirmText: t('Cancel booking'),
+        cancelText: t('Keep booking'),
       });
       if (!ok) return;
       try {
@@ -2267,7 +2364,7 @@
           fetchMyBookings();
         }
       } catch (err) {
-        showToast('Cancellation failed', true);
+        showToast(t('Cancellation failed'), true);
       }
     }
 
@@ -2292,7 +2389,7 @@
 
     async function joinWaitlist(sessionId, btn) {
       if (!currentUser) {
-        showToast('Log in to join the waitlist.', 'info');
+        showToast(t('Log in to join the waitlist.'), 'info');
         openAuthModal('login');
         return;
       }
@@ -2308,7 +2405,7 @@
           await fetchMyBookings();
           fetchSessions();
         } catch (err) {
-          showToast('Could not join the waitlist', true);
+          showToast(t('Could not join the waitlist'), true);
         }
       });
     }
@@ -2317,10 +2414,10 @@
       const w = myWaitlistFor(sessionId);
       if (w) {
         const ok = await confirmDialog({
-          title: 'Leave the waitlist?',
-          description: `You will lose your place #${w.position} for ${w.session_code} · ${w.session_title}.`,
-          confirmText: 'Leave waitlist',
-          cancelText: 'Stay in line',
+          title: t('Leave the waitlist?'),
+          description: t('You will lose your place #{pos} for {code} · {title}.', { pos: w.position, code: w.session_code, title: w.session_title }),
+          confirmText: t('Leave waitlist'),
+          cancelText: t('Stay in line'),
         });
         if (!ok) return;
       }
@@ -2335,7 +2432,7 @@
         await fetchMyBookings();
         fetchSessions();
       } catch (err) {
-        showToast('Could not leave the waitlist', true);
+        showToast(t('Could not leave the waitlist'), true);
       }
     }
 
@@ -2351,9 +2448,9 @@
           <div class="flex shrink-0 items-center gap-3">
             <div class="text-right leading-tight">
               <p class="text-lg font-semibold tabular-nums">#${w.position}</p>
-              <p class="text-[11px] text-muted-foreground">of ${w.queue_size}</p>
+              <p class="text-[11px] text-muted-foreground">${t('of {n}', { n: w.queue_size })}</p>
             </div>
-            <button type="button" onclick="leaveWaitlist(${w.session_id})" class="btn btn-ghost-destructive btn-xs">Leave</button>
+            <button type="button" onclick="leaveWaitlist(${w.session_id})" class="btn btn-ghost-destructive btn-xs">${t('Leave')}</button>
           </div>
         </div>`).join('');
     }
@@ -2384,12 +2481,12 @@
             $('sessions-grid').innerHTML = `
               <div class="card flex flex-col items-center px-6 py-14 text-center">
                 <div class="flex size-11 items-center justify-center rounded-full bg-destructive/10 text-destructive">${icon('wifi-off', 'size-5')}</div>
-                <p class="mt-3 text-sm font-medium">Could not load the schedule</p>
-                <p class="mt-1 text-sm text-muted-foreground">${esc(err.message)}. Make sure the backend server is running.</p>
-                <button type="button" onclick="fetchSessions(true)" class="btn btn-outline btn-sm mt-4">${icon('refresh-cw')}Try again</button>
+                <p class="mt-3 text-sm font-medium">${t('Could not load the schedule')}</p>
+                <p class="mt-1 text-sm text-muted-foreground">${esc(t('{err}. Make sure the backend server is running.', { err: err.message }))}</p>
+                <button type="button" onclick="fetchSessions(true)" class="btn btn-outline btn-sm mt-4">${icon('refresh-cw')}${t('Try again')}</button>
               </div>`;
           }
-          showToast('Could not reach the server', true, 'The schedule may be out of date.');
+          showToast(t('Could not reach the server'), true, t('The schedule may be out of date.'));
         }
       };
       if (btn) await withBusy(btn, run); else await run();
@@ -2411,7 +2508,7 @@
     }
 
     function renderCategoryFilter() {
-      const all = [['ALL', 'All']].concat(CATEGORIES.map(c => [c, c]));
+      const all = [['ALL', t('All')]].concat(CATEGORIES.map(c => [c, t(c)]));
       $('filter-category').innerHTML = all.map(([value, label]) => `
         <button type="button" data-value="${esc(value)}" aria-pressed="${filters.category === value}" onclick="setCategoryFilter('${esc(value)}')">
           ${value === 'ALL' ? '' : catDot(value)}${esc(label)}
@@ -2455,20 +2552,20 @@
       const full = list.filter(s => s.free_places <= 0).length;
       const quiet = list.filter(s => (s.xp_multiplier || 1) > 1).length;
       $('stat-classes').textContent = list.length;
-      $('stat-classes-sub').textContent = `across ${plural(days, 'day')}`;
+      $('stat-classes-sub').textContent = tp('across {n} days', days);
       $('stat-spots').textContent = spots;
-      $('stat-spots-sub').textContent = full ? `${plural(full, 'class', 'classes')} full` : 'No full classes';
+      $('stat-spots-sub').textContent = full ? tp('{n} classes full', full) : t('No full classes');
       $('stat-quiet').textContent = quiet;
 
       if (currentUser) {
         const { active_count, max_active_bookings } = bookingRules;
-        $('stat-4-label').textContent = 'Your bookings';
+        $('stat-4-label').textContent = t('Your bookings');
         $('stat-4-value').textContent = `${active_count} / ${max_active_bookings}`;
-        $('stat-4-sub').textContent = myWaitlist.length ? `On ${plural(myWaitlist.length, 'waitlist')}` : (active_count >= max_active_bookings ? 'Limit reached' : `${max_active_bookings - active_count} more available`);
+        $('stat-4-sub').textContent = myWaitlist.length ? tp('On {n} waitlists', myWaitlist.length) : (active_count >= max_active_bookings ? t('Limit reached') : t('{n} more available', { n: max_active_bookings - active_count }));
       } else {
-        $('stat-4-label').textContent = 'Coaches';
+        $('stat-4-label').textContent = t('Coaches');
         $('stat-4-value').textContent = new Set(list.map(s => s.trainer)).size;
-        $('stat-4-sub').textContent = 'leading classes';
+        $('stat-4-sub').textContent = t('leading classes');
       }
     }
 
@@ -2481,16 +2578,16 @@
       const visible = visibleSessions();
       const filtered = visible.filter(sessionMatches);
       const filtering = filters.category !== 'ALL' || filters.time !== 'ALL' || filters.q;
-      $('results-count').textContent = filtering ? `Showing ${filtered.length} of ${visible.length} classes` : `${plural(visible.length, 'class', 'classes')}`;
+      $('results-count').textContent = filtering ? tp('Showing {a} of {n} classes', visible.length, { a: filtered.length }) : tp('{n} classes', visible.length);
       $('btn-clear-filters').classList.toggle('hidden', !filtering);
 
       if (filtered.length === 0) {
         container.innerHTML = `
           <div class="flex flex-col items-center rounded-xl border border-dashed px-6 py-16 text-center">
             <div class="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">${icon('search-x', 'size-5')}</div>
-            <p class="mt-3 text-sm font-medium">No classes match your filters</p>
-            <p class="mt-1 text-sm text-muted-foreground">Try another workout type, time of day or search term.</p>
-            ${filtering ? `<button type="button" onclick="clearFilters()" class="btn btn-outline btn-sm mt-4">Clear filters</button>` : ''}
+            <p class="mt-3 text-sm font-medium">${t('No classes match your filters')}</p>
+            <p class="mt-1 text-sm text-muted-foreground">${t('Try another workout type, time of day or search term.')}</p>
+            ${filtering ? `<button type="button" onclick="clearFilters()" class="btn btn-outline btn-sm mt-4">${t('Clear filters')}</button>` : ''}
           </div>`;
         return;
       }
@@ -2510,7 +2607,7 @@
             <div class="mb-3 flex items-center gap-3">
               <h2 class="text-sm font-semibold">${esc(fmtDayLong(date))}</h2>
               ${rel ? `<span class="badge badge-secondary">${rel}</span>` : ''}
-              <span class="text-xs text-muted-foreground">${plural(list.length, 'class', 'classes')}</span>
+              <span class="text-xs text-muted-foreground">${tp('{n} classes', list.length)}</span>
               <div class="h-px flex-1 bg-border"></div>
             </div>
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">${list.map(sessionCard).join('')}</div>
@@ -2532,52 +2629,53 @@
       if (mine) {
         action = `
           <button type="button" onclick="showTicketFromProfile('${esc(mine.booking_code)}')" class="btn btn-outline w-full">
-            ${icon('qr-code')}${mine.status === 'CHECKED_IN' ? 'Checked in' : 'Show ticket'} <span class="font-mono text-xs text-muted-foreground">${esc(mine.booking_code)}</span>
-          </button>`;
-      } else if (isFull && isAdmin()) {
-        // Staff demo of FR-03: the server must reject this booking
-        action = `
-          <button type="button" onclick="tryBookFullSession('${esc(s.session_code)}')" class="btn btn-outline w-full text-destructive hover:text-destructive">
-            ${icon('shield-alert')}Test overbooking (FR-03)
+            ${icon('qr-code')}${mine.status === 'CHECKED_IN' ? t('Checked in') : t('Show ticket')} <span class="font-mono text-xs text-muted-foreground">${esc(mine.booking_code)}</span>
           </button>`;
       } else if (started) {
         action = `
           <button type="button" disabled class="btn btn-secondary w-full cursor-not-allowed opacity-70">
-            ${icon(s.ended ? 'flag' : 'timer')}${s.ended ? 'Class finished' : 'Class in progress'}
+            ${icon(s.ended ? 'flag' : 'timer')}${s.ended ? t('Class finished') : t('Class in progress')}
+          </button>`;
+      } else if (isFull && isAdmin()) {
+        // Staff demo of FR-03 (upcoming classes only): the server must reject this booking
+        action = `
+          <button type="button" onclick="tryBookFullSession('${esc(s.session_code)}')" class="btn btn-outline w-full text-destructive hover:text-destructive">
+            ${icon('shield-alert')}${t('Test overbooking (FR-03)')}
           </button>`;
       } else if (isFull && queued) {
         action = `
           <div class="flex gap-2">
-            <div class="btn btn-secondary flex-1 cursor-default">${icon('hourglass')}Waitlist #${queued.position} of ${queued.queue_size}</div>
-            <button type="button" onclick="leaveWaitlist(${s.id})" class="btn btn-outline">Leave</button>
+            <div class="btn btn-secondary flex-1 cursor-default">${icon('hourglass')}${t('Waitlist #{pos} of {size}', { pos: queued.position, size: queued.queue_size })}</div>
+            <button type="button" onclick="leaveWaitlist(${s.id})" class="btn btn-outline">${t('Leave')}</button>
           </div>`;
       } else if (isFull) {
         action = `
           <button type="button" onclick="joinWaitlist(${s.id}, this)" class="btn btn-secondary w-full" data-busy-text="Joining…">
-            ${icon('hourglass')}Join waitlist${waiting ? ` <span class="text-muted-foreground">· ${waiting} ahead</span>` : ''}
+            ${icon('hourglass')}${t('Join waitlist')}${waiting ? ` <span class="text-muted-foreground">· ${t('{n} ahead', { n: waiting })}</span>` : ''}
           </button>`;
       } else {
         action = `
           <button type="button" onclick="openBookingModal(${s.id})" class="btn btn-primary w-full">
-            Reserve spot${icon('arrow-right')}
+            ${t('Reserve spot')}${icon('arrow-right')}
           </button>`;
       }
 
       const tags = [];
-      if (mine) tags.push(`<span class="badge badge-success">${icon('circle-check', 'size-3')}Booked</span>`);
-      if (started) tags.push(`<span class="badge badge-secondary">${icon(s.ended ? 'flag' : 'timer', 'size-3')}${s.ended ? 'Finished' : 'In progress'}</span>`);
-      if (queued && !mine) tags.push(`<span class="badge badge-warning">${icon('hourglass', 'size-3')}#${queued.position} in line</span>`);
-      if (quiet) tags.push(`<span class="badge badge-success" title="Quiet hours: fewer people, double XP">${icon('zap', 'size-3')}${s.xp_multiplier}× XP</span>`);
-      if (waiting && !queued) tags.push(`<span class="badge badge-warning">${plural(waiting, 'person', 'people')} waiting</span>`);
+      if (mine) tags.push(`<span class="badge badge-success">${icon('circle-check', 'size-3')}${t('Booked')}</span>`);
+      if (started) tags.push(`<span class="badge badge-secondary">${icon(s.ended ? 'flag' : 'timer', 'size-3')}${s.ended ? t('Finished') : t('In progress')}</span>`);
+      if (queued && !mine) tags.push(`<span class="badge badge-warning">${icon('hourglass', 'size-3')}${t('#{n} in line', { n: queued.position })}</span>`);
+      if (quiet) tags.push(`<span class="badge badge-success" title="${esc(t('Quiet hours: fewer people, double XP'))}">${icon('zap', 'size-3')}${s.xp_multiplier}× XP</span>`);
+      if (waiting && !queued) tags.push(`<span class="badge badge-warning">${tp('{n} people waiting', waiting)}</span>`);
 
-      const tone = isFull ? 'destructive' : low ? 'warning' : '';
-      const statusText = isFull ? 'Full' : low ? `Only ${s.free_places} left` : `${s.free_places} spots left`;
+      // A class that has started is no longer "full" or "almost full": show it neutral
+      const tone = started ? '' : isFull ? 'destructive' : low ? 'warning' : '';
+      const statusText = started ? '' : isFull ? t('Full') : low ? t('Only {n} left', { n: s.free_places }) : tp('{n} spots left', s.free_places);
       const statusCls = isFull ? 'text-destructive' : low ? 'text-warning' : 'text-foreground';
 
       return `
         <article class="card session-card flex flex-col p-5 ${mine ? 'is-mine' : ''} ${started && !mine ? 'opacity-70' : ''}">
           <div class="flex items-start justify-between gap-3">
-            <span class="badge badge-outline">${catDot(s.category)}${esc(s.category)}</span>
+            <span class="badge badge-outline">${catDot(s.category)}${esc(t(s.category))}</span>
             <span class="text-lg font-semibold leading-none tracking-tight tabular-nums">${esc(s.session_time)}</span>
           </div>
           <h3 class="mt-3 text-base font-semibold leading-snug tracking-tight">${esc(s.title)}</h3>
@@ -2588,10 +2686,10 @@
           ${tags.length ? `<div class="mt-3 flex flex-wrap gap-1.5">${tags.join('')}</div>` : ''}
           <div class="mt-auto pt-5">
             <div class="mb-2 flex items-center justify-between text-xs">
-              <span class="tabular-nums text-muted-foreground">${s.booked_count} / ${s.capacity} booked</span>
+              <span class="tabular-nums text-muted-foreground">${t('{a} / {b} booked', { a: s.booked_count, b: s.capacity })}</span>
               <span class="font-medium tabular-nums ${statusCls}">${statusText}</span>
             </div>
-            <div class="progress" data-tone="${tone}" role="progressbar" aria-valuemin="0" aria-valuemax="${s.capacity}" aria-valuenow="${s.booked_count}" aria-label="Capacity"><div style="width: ${percent}%"></div></div>
+            <div class="progress" data-tone="${tone}" role="progressbar" aria-valuemin="0" aria-valuemax="${s.capacity}" aria-valuenow="${s.booked_count}" aria-label="${esc(t('Capacity'))}"><div style="width: ${percent}%"></div></div>
             <div class="mt-4">${action}</div>
           </div>
         </article>`;
@@ -2603,7 +2701,7 @@
       if (!s) return;
       if (!currentUser) {
         pendingSessionId = sessionId;
-        showToast('Log in or sign up to book this class.', 'info');
+        showToast(t('Log in or sign up to book this class.'), 'info');
         openAuthModal('login');
         return;
       }
@@ -2612,21 +2710,21 @@
       const note = $('modal-limit-note');
       if (active_count >= max_active_bookings) {
         note.className = 'alert alert-destructive';
-        note.innerHTML = `${icon('circle-alert')}<p>You already have ${active_count}/${max_active_bookings} active bookings. Cancel one before booking another.</p>`;
+        note.innerHTML = `${icon('circle-alert')}<p>${t('You already have {a}/{b} active bookings. Cancel one before booking another.', { a: active_count, b: max_active_bookings })}</p>`;
       } else {
         note.className = 'text-xs text-muted-foreground';
-        note.textContent = `Active bookings: ${active_count}/${max_active_bookings}. Free cancellation within ${bookingRules.cancel_window_hours} hours after booking.`;
+        note.textContent = t('Active bookings: {a}/{b}. Free cancellation within {h} hours after booking.', { a: active_count, b: max_active_bookings, h: bookingRules.cancel_window_hours });
       }
       $('modal-quiet-note').classList.toggle('hidden', !((s.xp_multiplier || 1) > 1));
       $('modal-session-id').value = s.id;
       $('modal-session-code').textContent = s.session_code;
-      $('modal-session-category').innerHTML = `${catDot(s.category)}${esc(s.category)}`;
+      $('modal-session-category').innerHTML = `${catDot(s.category)}${esc(t(s.category))}`;
       $('modal-session-title').textContent = s.title;
-      $('modal-session-details').textContent = `with ${s.trainer}`;
+      $('modal-session-details').textContent = t('with {name}', { name: s.trainer });
       $('modal-date').textContent = fmtDayLong(s.session_date);
       $('modal-time-slot').textContent = s.session_time;
       const placesEl = $('modal-places-badge');
-      placesEl.textContent = s.free_places > 0 ? `${s.free_places} of ${s.capacity} spots left` : 'Full';
+      placesEl.textContent = s.free_places > 0 ? t('Free {n} of {cap}', { n: s.free_places, cap: s.capacity }) : t('Full');
       placesEl.className = `font-medium tabular-nums ${s.free_places <= 0 ? 'text-destructive' : s.free_places <= 2 ? 'text-warning' : ''}`;
       openDialog('booking-modal');
     }
@@ -2655,20 +2753,20 @@
             const booked = currentSessions.find(x => String(x.id) === String(sessionId));
             if (gains) gains.multiplier = booked ? (booked.xp_multiplier || 1) : 1;
             const xpText = gains && gains.xpGained > 0 ? ` · +${gains.xpGained} XP` : '';
-            showToast(`Booked ${data.data.booking_code}`, false, `Streak ${data.data.streak}${xpText}`);
+            showToast(t('Booked {code}', { code: data.data.booking_code }), false, `${t('Streak {n}', { n: data.data.streak })}${xpText}`);
             fetchSessions();
             fetchMyBookings();
             openTicketModal(data.data, gains);
           } else if (res.status === 401) {
             closeBookingModal();
             pendingSessionId = parseInt(sessionId, 10);
-            showToast(data.message || 'Please log in again.', true);
+            showToast(data.message || t('Please log in again.'), true);
             openAuthModal('login');
           } else {
-            showToast(data.message || 'Booking rejected', true);
+            showToast(data.message || t('Booking rejected'), true);
           }
         } catch (err) {
-          showToast('Network failure', true, 'Your booking was not saved.');
+          showToast(t('Network failure'), true, t('Your booking was not saved.'));
         }
       });
     }
@@ -2681,7 +2779,7 @@
     function openTicketModal(bookingData, gains = null) {
       const fresh = !!bookingData.streak;
       renderTicketRewards(gains, fresh ? bookingData : null);
-      $('ticket-title').textContent = fresh ? "You're booked!" : 'Your ticket';
+      $('ticket-title').textContent = fresh ? t("You're booked!") : t('Your ticket');
       $('ticket-icon').innerHTML = icon(fresh ? 'circle-check' : 'ticket', 'size-5');
       $('ticket-icon').className = `flex size-10 items-center justify-center rounded-full ${fresh ? 'bg-success/10 text-success' : 'bg-muted text-foreground'}`;
       $('ticket-booking-code').textContent = bookingData.booking_code;
@@ -2712,9 +2810,9 @@
       const code = $('ticket-booking-code').textContent;
       try {
         await navigator.clipboard.writeText(code);
-        showToast('Booking code copied', false, code);
+        showToast(t('Booking code copied'), false, code);
       } catch (e) {
-        showToast('Copy is not available', 'warning', 'Select the code and copy it manually.');
+        showToast(t('Copy is not available'), 'warning', t('Select the code and copy it manually.'));
       }
     }
 
@@ -2736,7 +2834,7 @@
         CHECKED_IN: allBookings.filter(b => b.status === 'CHECKED_IN').length,
         CANCELLED: allBookings.filter(b => b.status === 'CANCELLED').length,
       };
-      const opts = [['ALL', 'All'], ['CONFIRMED', 'Awaiting'], ['CHECKED_IN', 'Checked in'], ['CANCELLED', 'Cancelled']];
+      const opts = [['ALL', t('All')], ['CONFIRMED', t('Awaiting')], ['CHECKED_IN', t('Checked in')], ['CANCELLED', t('Cancelled')]];
       $('reception-status').innerHTML = opts.map(([value, label]) => `
         <button type="button" aria-pressed="${receptionFilter.status === value}" onclick="setReceptionStatus('${value}')">
           ${label}<span class="count">${counts[value]}</span>
@@ -2767,8 +2865,8 @@
           <tr><td colspan="6">
             <div class="flex flex-col items-center py-10 text-center">
               <div class="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">${icon(allBookings.length ? 'search-x' : 'ticket', 'size-5')}</div>
-              <p class="mt-3 text-sm font-medium">${allBookings.length ? 'No bookings match' : 'No bookings yet'}</p>
-              <p class="mt-1 text-sm text-muted-foreground">${allBookings.length ? 'Try another status or search term.' : 'New bookings appear here instantly.'}</p>
+              <p class="mt-3 text-sm font-medium">${allBookings.length ? t('No bookings match') : t('No bookings yet')}</p>
+              <p class="mt-1 text-sm text-muted-foreground">${allBookings.length ? t('Try another status or search term.') : t('New bookings appear here instantly.')}</p>
             </div>
           </td></tr>`;
         return;
@@ -2794,7 +2892,7 @@
             <td class="text-right">
               ${isChecked || isCancelled
                 ? `<span class="text-muted-foreground">—</span>`
-                : `<button type="button" onclick="quickCheckin('${esc(b.booking_code)}', this)" class="btn btn-outline btn-xs" data-busy-text="…">${icon('check')}Check in</button>`}
+                : `<button type="button" onclick="quickCheckin('${esc(b.booking_code)}', this)" class="btn btn-outline btn-xs" data-busy-text="…">${icon('check')}${t('Check in')}</button>`}
             </td>
           </tr>`;
       }).join('');
@@ -2827,7 +2925,7 @@
             showToast(data.message, true);
           }
         } catch (err) {
-          showToast('Check-in failed', true);
+          showToast(t('Check-in failed'), true);
         }
         input.focus();
       };
@@ -2842,17 +2940,17 @@
       const clean = val.trim().toUpperCase();
 
       if (!clean) {
-        feedback.innerHTML = 'Format: SES- followed by 3 digits.';
+        feedback.innerHTML = t('Format: SES- followed by 3 digits.');
         feedback.className = 'flex items-center gap-1.5 text-xs text-muted-foreground';
         input.removeAttribute('aria-invalid');
         return;
       }
       if (/^SES-\d{3}$/.test(clean)) {
-        feedback.innerHTML = `${icon('circle-check', 'size-3.5')}Valid format (SES-###)`;
+        feedback.innerHTML = `${icon('circle-check', 'size-3.5')}${t('Valid format (SES-###)')}`;
         feedback.className = 'flex items-center gap-1.5 text-xs font-medium text-success';
         input.removeAttribute('aria-invalid');
       } else {
-        feedback.innerHTML = `${icon('circle-alert', 'size-3.5')}Must match SES-### (e.g. SES-117)`;
+        feedback.innerHTML = `${icon('circle-alert', 'size-3.5')}${t('Must match SES-### (e.g. SES-117)')}`;
         feedback.className = 'flex items-center gap-1.5 text-xs font-medium text-destructive';
         input.setAttribute('aria-invalid', 'true');
       }
@@ -2888,45 +2986,138 @@
             showToast(data.message, true);
           }
         } catch (err) {
-          showToast('Failed to create session', true);
+          showToast(t('Failed to create session'), true);
         }
       });
     }
 
     function renderAdminSessions() {
       const tbody = $('admin-sessions-body');
-      $('admin-sessions-count').textContent = plural(currentSessions.length, 'session');
+      $('admin-sessions-count').textContent = tp('{n} sessions', currentSessions.length);
       if (!currentSessions.length) {
-        tbody.innerHTML = `<tr><td colspan="6" class="py-10 text-center text-muted-foreground">${sessionsLoaded ? 'No sessions yet.' : 'Loading…'}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-muted-foreground">${sessionsLoaded ? t('No sessions yet.') : t('Loading…')}</td></tr>`;
         return;
       }
       tbody.innerHTML = currentSessions.slice()
         .sort((a, b) => `${a.session_date} ${a.session_time}`.localeCompare(`${b.session_date} ${b.session_time}`))
         .map(s => {
-          const isFull = s.free_places <= 0;
+          const isFull = s.free_places <= 0 && !s.started;
           const pct = Math.min(100, Math.round(s.booked_count / s.capacity * 100));
+          const state = s.started
+            ? `<span class="badge badge-secondary mt-1">${icon(s.ended ? 'flag' : 'timer', 'size-3')}${s.ended ? t('Finished') : t('In progress')}</span>`
+            : '';
+          const resumeBtn = s.ended
+            ? `<button type="button" onclick="openResumeModal(${s.id})" class="btn btn-outline btn-xs">${icon('rotate-ccw')}${t('Resume')}</button>`
+            : '';
           return `
-            <tr>
+            <tr class="${s.ended ? 'text-muted-foreground' : ''}">
               <td class="whitespace-nowrap font-mono text-[13px] font-medium">${esc(s.session_code)}</td>
               <td class="min-w-[12rem]"><p class="font-medium leading-snug">${esc(s.title)}</p><p class="text-xs text-muted-foreground">${esc(s.trainer)}</p></td>
-              <td class="whitespace-nowrap"><span class="inline-flex items-center gap-2">${catDot(s.category)}${esc(s.category)}</span></td>
-              <td class="whitespace-nowrap"><p>${esc(fmtDayShort(s.session_date))}</p><p class="text-xs tabular-nums text-muted-foreground">${esc(s.session_time)}${(s.xp_multiplier || 1) > 1 ? ' · 2× XP' : ''}</p></td>
+              <td class="whitespace-nowrap"><span class="inline-flex items-center gap-2">${catDot(s.category)}${esc(t(s.category))}</span></td>
+              <td class="whitespace-nowrap"><p>${esc(fmtDayShort(s.session_date))}</p><p class="text-xs tabular-nums text-muted-foreground">${esc(s.session_time)}${(s.xp_multiplier || 1) > 1 ? ' · 2× XP' : ''}</p>${state}</td>
               <td>
                 <div class="flex items-center gap-3">
-                  <div class="progress w-24" data-tone="${isFull ? 'destructive' : ''}"><div style="width: ${pct}%"></div></div>
+                  <div class="progress w-16" data-tone="${isFull ? 'destructive' : ''}"><div style="width: ${pct}%"></div></div>
                   <span class="text-xs tabular-nums ${isFull ? 'font-medium text-destructive' : 'text-muted-foreground'}">${s.booked_count}/${s.capacity}</span>
                 </div>
               </td>
               <td class="text-right tabular-nums">${s.waitlist_count ? `<span class="badge badge-warning">${s.waitlist_count}</span>` : '<span class="text-muted-foreground">—</span>'}</td>
+              <td class="text-right">
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  ${resumeBtn}
+                  <button type="button" onclick="deleteSession(${s.id}, this)" class="btn btn-ghost-destructive btn-xs w-7 px-0" title="${esc(t('Delete session'))}" aria-label="${esc(t('Delete {code}', { code: s.session_code }))}">${icon('trash-2')}</button>
+                </div>
+              </td>
             </tr>`;
         }).join('');
     }
 
+    // Admin: a finished class gets a fresh run today (the server keeps the old run's bookings as history)
+    function suggestResumeTime(original) {
+      const now = new Date(Date.now() + APP_UTC_OFFSET_H * 3600e3);
+      const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
+      const [h, m] = String(original).split(':').map(Number);
+      if (h * 60 + m > nowMin) return String(original).slice(0, 5);
+      const next = Math.floor(nowMin / 60) * 60 + 60;          // next full hour
+      return next < 24 * 60 ? `${String(next / 60).padStart(2, '0')}:00` : String(original).slice(0, 5);
+    }
+
+    function openResumeModal(sessionId) {
+      const s = currentSessions.find(x => x.id === sessionId);
+      if (!s) return;
+      $('resume-session-id').value = s.id;
+      $('resume-session-code').textContent = s.session_code;
+      $('resume-session-category').innerHTML = `${catDot(s.category)}${esc(t(s.category))}`;
+      $('resume-session-title').textContent = s.title;
+      $('resume-session-trainer').textContent = t('with {name}', { name: s.trainer });
+      $('resume-date').textContent = fmtDayLong(appToday());
+      $('resume-capacity').textContent = s.capacity;
+      $('resume-time').value = suggestResumeTime(s.session_time);
+      $('resume-error').classList.add('hidden');
+      openDialog('resume-modal');
+    }
+
+    function closeResumeModal() {
+      closeDialog('resume-modal');
+    }
+
+    async function submitResume(e) {
+      e.preventDefault();
+      const id = $('resume-session-id').value;
+      const err = $('resume-error');
+      await withBusy($('btn-resume-session'), async () => {
+        try {
+          const res = await apiRequest(`/sessions/${id}/resume`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session_time: $('resume-time').value })
+          });
+          const data = await res.json();
+          if (res.ok) {
+            closeResumeModal();
+            showToast(data.message);
+            fetchSessions();
+          } else {
+            err.querySelector('p').textContent = tr(data.message);
+            err.classList.remove('hidden');
+          }
+        } catch (ex) {
+          showToast(t('Network failure'), true);
+        }
+      });
+    }
+
+    async function deleteSession(sessionId, btn) {
+      const s = currentSessions.find(x => x.id === sessionId);
+      if (!s) return;
+      const active = s.ended ? 0 : s.booked_count;
+      const ok = await confirmDialog({
+        title: t('Delete {code}?', { code: s.session_code }),
+        description: `${t('“{title}” will disappear from the schedule.', { title: s.title })} `
+          + (active ? t('Booked members ({n}) lose their spot and the waitlist is cleared.', { n: active }) + ' ' : '')
+          + t('Past bookings stay in members’ history.'),
+        confirmText: t('Delete'),
+      });
+      if (!ok) return;
+      btn.disabled = true;                // icon-only button: no busy text
+      try {
+        const res = await apiRequest(`/sessions/${sessionId}/delete`, { method: 'POST' });
+        const data = await res.json();
+        showToast(data.message, !res.ok);
+        fetchSessions();
+        if (res.ok && currentUser) fetchMyBookings();
+      } catch (ex) {
+        showToast(t('Network failure'), true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     async function resetDatabaseDemo() {
       const ok = await confirmDialog({
-        title: 'Reset demo data?',
-        description: 'The schedule and all bookings return to their initial state. This cannot be undone.',
-        confirmText: 'Reset data',
+        title: t('Reset demo data?'),
+        description: t('The schedule and all bookings return to their initial state. This cannot be undone.'),
+        confirmText: t('Reset data'),
       });
       if (!ok) return;
       try {
@@ -2936,7 +3127,7 @@
         fetchSessions();
         fetchMyBookings();
       } catch (err) {
-        showToast('Reset failed', true);
+        showToast(t('Reset failed'), true);
       }
     }
 
@@ -2951,13 +3142,13 @@
           });
           const data = await res.json();
           if (res.ok) {
-            showToast('Backup saved', false, data.data.filename);
+            showToast(t('Backup saved'), false, data.data.filename);
             fetchBackups();
           } else {
             showToast(data.message, true);
           }
         } catch (err) {
-          showToast('Backup failed', true);
+          showToast(t('Backup failed'), true);
         }
       });
     }
@@ -2977,12 +3168,14 @@
       return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1024).toFixed(1)} KB`;
     }
 
+    let lastBackups = null;
     function renderBackups(backups) {
+      lastBackups = backups;
       $('backup-count').textContent = backups.length;
       $('backup-size').textContent = fmtBytes(backups.reduce((sum, b) => sum + (Number(b.size_bytes) || 0), 0));
       const latest = backups.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
       $('backup-latest').textContent = latest ? fmtStamp(latest.created_at) : '—';
-      $('backup-latest-sub').textContent = latest ? `Trigger: ${latest.trigger_type}` : 'No snapshots yet';
+      $('backup-latest-sub').textContent = latest ? t('Trigger: {t}', { t: latest.trigger_type }) : t('No snapshots yet');
 
       const tbody = $('backups-table-body');
       if (backups.length === 0) {
@@ -2990,8 +3183,8 @@
           <tr><td colspan="6">
             <div class="flex flex-col items-center py-10 text-center">
               <div class="flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">${icon('database-backup', 'size-5')}</div>
-              <p class="mt-3 text-sm font-medium">No backups yet</p>
-              <p class="mt-1 text-sm text-muted-foreground">Create the first snapshot to protect your data.</p>
+              <p class="mt-3 text-sm font-medium">${t('No backups yet')}</p>
+              <p class="mt-1 text-sm text-muted-foreground">${t('Create the first snapshot to protect your data.')}</p>
             </div>
           </td></tr>`;
         return;
@@ -3003,7 +3196,7 @@
           <td class="whitespace-nowrap tabular-nums text-muted-foreground">${esc(fmtStamp(b.created_at))}</td>
           <td class="whitespace-nowrap font-mono text-[13px] text-muted-foreground">${esc(fmtBytes(b.size_bytes))}</td>
           <td><span class="badge badge-outline">${esc(b.trigger_type)}</span></td>
-          <td class="text-right"><span class="badge badge-outline text-muted-foreground">${icon('circle-check', 'size-3 text-success')}Saved</span></td>
+          <td class="text-right"><span class="badge badge-outline text-muted-foreground">${icon('circle-check', 'size-3 text-success')}${t('Saved')}</span></td>
         </tr>`).join('');
     }
 
@@ -3019,20 +3212,20 @@
         if (!res.ok) throw new Error('HTTP error');
         const json = await res.json();
         dot.dataset.state = 'online';
-        connText.textContent = `Online · ${rtt} ms`;
-        pill.title = `API & database online — round trip ${rtt} ms, database ${json.db_latency_ms} ms`;
-        $('latency-tag').textContent = `${rtt} ms RTT`;
-        $('stat-latency').textContent = `${rtt} ms`;
-        $('stat-db-latency').textContent = `${json.db_latency_ms} ms`;
+        connText.textContent = t('Online · {n} ms', { n: rtt });
+        pill.title = t('API & database online — round trip {rtt} ms, database {db} ms', { rtt, db: json.db_latency_ms });
+        $('latency-tag').textContent = t('{n} ms RTT', { n: rtt });
+        $('stat-latency').textContent = t('{n} ms', { n: rtt });
+        $('stat-db-latency').textContent = t('{n} ms', { n: json.db_latency_ms });
         $('stat-protocol').textContent = json.protocol;
-        $('stat-client').textContent = `client ${json.client_ip}`;
+        $('stat-client').textContent = t('client {ip}', { ip: json.client_ip });
         $('stat-uptime').textContent = fmtDuration(json.uptime_seconds);
         if (json.storage_engine) $('db-engine-label').textContent = json.storage_engine;
       } catch (e) {
         dot.dataset.state = 'offline';
-        connText.textContent = 'Offline';
-        pill.title = 'Cannot reach the API server';
-        $('latency-tag').textContent = 'Connection failed';
+        connText.textContent = t('Offline');
+        pill.title = t('Cannot reach the API server');
+        $('latency-tag').textContent = t('Connection failed');
       }
     }
   </script>

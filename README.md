@@ -115,6 +115,14 @@
 * Marked on the schedule with *⚡ x2 XP · quiet hours*; the ticket shows `+40 XP (⚡ x2 quiet hours)`.
 * Business value: gamification moves members from the overcrowded evening peak into empty afternoon slots.
 
+### 🌐 Languages
+The interface is available in **English, Русский and Қазақша**. The switcher is in the header (EN / RU / KZ);
+the choice is saved in the browser, and on the first visit the language follows the browser settings.
+* Translations live in [`public/i18n.js`](public/i18n.js): English text is the key, so a missing translation simply stays English.
+* Server messages (errors, confirmations) are translated on the page by patterns, so the API stays in English.
+* Russian plural forms (*1 занятие / 3 занятия / 11 занятий*) and dates in the chosen language; Kazakh dates are formatted
+  by hand because many browsers ship without Kazakh locale data.
+
 ### 🕔 Time zone
 All times are in gym local time **UTC+5** (Kazakhstan), even though Vercel servers run in UTC.
 Override with the `APP_UTC_OFFSET` environment variable if needed.
@@ -171,7 +179,20 @@ updated trigger automatically when the app starts (`api/_pg.py → _migrate`).
 | :--- | :--- | :--- |
 | Guest | Schedule only | — |
 | Member | Schedule, My Bookings | Sign up, or demo `demo@gym.kz` / `demo1234` |
-| Admin | Everything: Reception, Sessions (create new sessions), Backups, System, demo reset, overbooking test | `admin@gym.kz`, password from `ADMIN_PASSWORD` |
+| Admin | Everything: Reception, Sessions (create, delete and resume sessions), Backups, System, demo reset, overbooking test | `admin@gym.kz`, password from `ADMIN_PASSWORD` |
+
+### 🗓️ Managing sessions (admin)
+In **Sessions → All sessions** every class has an action column:
+* **Delete** removes the class from the schedule. Bookings of a class that has not ended yet are removed and the
+  waitlist is cleared; bookings that are already history (finished or attended classes) are kept, so members keep their XP.
+* **Resume** (finished classes only) puts the class back on **today's** schedule at a time the admin picks (it must be
+  later than now): all spots are free again and members can book it. The finished run is kept as an *archived* row
+  with the same code, so its bookings, check-ins and XP stay in members' history.
+* Session codes are unique among live sessions (`SES-###`); archived runs may share a code. Existing databases are
+  migrated automatically when the app starts (SQLite table rebuild, Postgres: partial unique index in `_pg.py → _migrate`).
+* API: `POST /api/sessions/<id>/delete`, `POST /api/sessions/<id>/resume` with optional `{"session_time": "HH:MM"}`.
+* A class that has started is shown as *In progress* / *Class finished* on the schedule for everyone, including the admin
+  (the overbooking test button appears only on upcoming full classes).
 
 The admin account is created automatically. Its password comes from the `ADMIN_PASSWORD` environment variable;
 only a purely local SQLite setup without that variable falls back to `admin1234`. On a public deployment
@@ -255,6 +276,12 @@ Open your browser at: **`http://localhost:5000`**
 1. Logged in as a member: only **Schedule** and **My Bookings** are visible.
 2. Log out and log in as **admin**: **Reception, Sessions, Backups, System** appear, plus an *Admin* badge.
 3. In **Sessions** create `SES-150` — it appears in the schedule immediately.
+
+### Test Case 2e: Delete and Resume Sessions (admin)
+1. As admin open **Sessions**. Finished classes show *Finished* and a **Resume** button.
+2. Click **Resume** on a finished class, pick a later time today, click **Resume today**: the class appears in today's
+   schedule with all spots free.
+3. Click the 🗑 button on any class and confirm: it disappears from the schedule.
 
 ### Test Case 3: Reception Desk Check-in (Week 5)
 1. As admin, switch to the **Reception** tab.
