@@ -22,7 +22,7 @@
 | **24B031641** | **Amangeldiyev Dulat** | **Security & Access** | Authentication design, role permissions (`member` vs `receptionist`) |
 | **25B031167** | **Bekzhan Aidar** | **Frontend & UI/UX** | Responsive schedule interface, capacity progress bars, modal flows |
 | **25B032098** | **Damir Kabidulin** | **Database & Backup** | Relational schema design, SQLite engine, automated disaster recovery backups |
-| **25B032080** | **Amirlan Akhmetzhan** | **QA & Hardware** | Acceptance testing (`TC-01`), QR code ticket generator, reception check-in |
+| **25B032080** | **Amirlan Akhmetzhan** | **Database & Backup** | Database schema and booking rules, PostgreSQL integration, session migrations and backup verification |
 
 ---
 
