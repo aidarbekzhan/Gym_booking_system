@@ -6,6 +6,14 @@
 
 ---
 
+## My contribution
+
+| Student ID | GitHub username | My contribution |
+| :--- | :--- | :--- |
+| 25B032080 | [damilushka2007-cpu](https://github.com/damilushka2007-cpu) | Documented the database schema, booking rules, startup migrations, and backups for the BIS end-term report. |
+
+---
+
 ## 👥 Team Members
 
 | Student ID | Full Name | Project Role | Individual Focus Area |
