@@ -6,14 +6,6 @@
 
 ---
 
-## My contribution
-
-| Student ID | GitHub username | My contribution |
-| :--- | :--- | :--- |
-| 25B032080 | [damilushka2007-cpu](https://github.com/damilushka2007-cpu) | Added tests for database constraints, the SQLite archive migration, PostgreSQL connection setup, backup snapshots, waitlist promotion, and quiet-hours XP. Fixed false success results when JSON snapshots could not be written. |
-
----
-
 ## 👥 Team Members
 
 | Student ID | Full Name | Project Role | Individual Focus Area |
