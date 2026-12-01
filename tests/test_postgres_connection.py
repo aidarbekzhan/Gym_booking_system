@@ -1,5 +1,7 @@
 import unittest
-from unittest.mock import patch
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from api import _pg as postgres
 
@@ -24,3 +26,21 @@ class PostgresConnectionTests(unittest.TestCase):
                     prepare_threshold=None,
                     connect_timeout=10,
                 )
+
+    def test_failed_postgres_export_never_creates_a_backup_log(self):
+        helpers = SimpleNamespace(
+            BACKUP_DIR="backups",
+            _now=lambda: datetime(2026, 1, 10, 9),
+            _write_backup_file=Mock(side_effect=OSError("Cannot write snapshot")),
+        )
+        with patch.object(postgres, "H", helpers), patch.object(postgres, "_connect") as connect:
+            connection = connect.return_value.__enter__.return_value
+            cursor = connection.cursor.return_value.__enter__.return_value
+            cursor.fetchall.return_value = []
+            result = postgres.create_backup()
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("Cannot write snapshot", result["error"])
+        helpers._write_backup_file.assert_called_once()
+        for call in cursor.execute.call_args_list:
+            self.assertNotIn("INSERT INTO backup_logs", call.args[0])

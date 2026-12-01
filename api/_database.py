@@ -18,6 +18,7 @@ import json
 import random
 import tempfile
 import threading
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -1966,6 +1967,22 @@ def delete_session(session_id: int):
         return {"success": True, "message": _delete_message(session["session_code"], removed)}
 
 
+def _write_backup_file(destination, data):
+    directory = os.path.dirname(destination)
+    os.makedirs(directory, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".gym_backup_", delete=False) as snapshot:
+            temporary_path = snapshot.name
+            snapshot.write(data)
+        os.replace(temporary_path, destination)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            with suppress(OSError):
+                os.unlink(temporary_path)
+
+
 def create_backup(trigger_type: str = "MANUAL"):
     """Week 6 Team Security Choice: Physical DB Snapshot Backup."""
     timestamp = _now().strftime("%Y%m%d_%H%M%S")
@@ -2008,11 +2025,9 @@ def create_backup(trigger_type: str = "MANUAL"):
         backup_dest = os.path.join(BACKUP_DIR, backup_filename)
         snapshot_bytes = json.dumps(store, ensure_ascii=False, indent=2).encode("utf-8")
         try:
-            os.makedirs(BACKUP_DIR, exist_ok=True)
-            with open(backup_dest, "wb") as f:
-                f.write(snapshot_bytes)
-        except OSError:
-            pass
+            _write_backup_file(backup_dest, snapshot_bytes)
+        except OSError as e:
+            return {"success": False, "error": f"Backup failed: {str(e)}"}
 
         next_id = max((b["id"] for b in store["backup_logs"]), default=0) + 1
         store["backup_logs"].append({

@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 import unittest
@@ -18,8 +19,18 @@ class DatabaseTests(unittest.TestCase):
         self.addCleanup(stack.close)
         directory = Path(stack.enter_context(TemporaryDirectory()))
         self.database_path = directory / "gym.db"
+        self.backup_directory = directory / "backups"
+        self.backup_directory.mkdir()
         self.now = stack.enter_context(patch.object(db, "_now", return_value=datetime(2026, 1, 10, 9)))
-        stack.enter_context(patch.multiple(db, DB_PATH=str(self.database_path), USE_SQLITE=True, _ADMIN_SYNCED=False))
+        stack.enter_context(patch.multiple(
+            db,
+            DB_PATH=str(self.database_path),
+            JSON_DB_PATH=str(directory / "gym_store.json"),
+            BACKUP_DIR=str(self.backup_directory),
+            USE_SQLITE=True,
+            _ADMIN_SYNCED=False,
+            _MEMORY_FALLBACK=None,
+        ))
         db.init_db()
 
     def create_session(self, code, *, date="2026-01-11", time="14:00", capacity=4):
@@ -98,3 +109,60 @@ class DatabaseTests(unittest.TestCase):
             conn.execute("UPDATE sessions SET archived = 1 WHERE id = 42")
             conn.execute(insert)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM sessions WHERE session_code = 'SES-906'").fetchone()[0], 2)
+
+    def test_sqlite_backup_preserves_the_booking_at_snapshot_time(self):
+        member = self.create_member("Backup")
+        session = self.create_session("SES-910")
+        booking = db.create_booking(session, member)
+        self.assertTrue(booking["success"], booking)
+
+        backup = db.create_backup("MANUAL")
+        self.assertTrue(backup["success"], backup)
+        snapshot = self.backup_directory / backup["filename"]
+        audit = db.get_backups()[0]
+        self.assertEqual((audit["filename"], audit["size_bytes"], audit["trigger_type"]),
+                         (snapshot.name, snapshot.stat().st_size, "MANUAL"))
+        self.assertTrue(db.cancel_booking(booking["booking_code"], member)["success"])
+
+        with closing(sqlite3.connect(f"{snapshot.as_uri()}?mode=ro", uri=True)) as copy:
+            self.assertEqual(copy.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            status = copy.execute("SELECT status FROM bookings WHERE booking_code = ?",
+                                  (booking["booking_code"],)).fetchone()[0]
+        self.assertEqual(status, "CONFIRMED")
+
+    def test_json_backup_exports_the_schedule_and_registers_the_file(self):
+        with patch.object(db, "USE_SQLITE", False):
+            db.init_db()
+            backup = db.create_backup("MANUAL")
+            self.assertTrue(backup["success"], backup)
+            snapshot = self.backup_directory / backup["filename"]
+            stored = json.loads(snapshot.read_text(encoding="utf-8"))
+            self.assertIn("SES-101", {item["session_code"] for item in stored["sessions"]})
+            audit = db.get_backups()[0]
+            self.assertEqual((audit["filename"], audit["size_bytes"]), (snapshot.name, snapshot.stat().st_size))
+
+    def test_json_backup_reports_write_failure_without_an_audit_entry(self):
+        blocked = self.database_path.parent / "backup-path-is-a-file"
+        blocked.touch()
+        with patch.multiple(db, USE_SQLITE=False, BACKUP_DIR=str(blocked)):
+            db.init_db()
+            backup = db.create_backup("MANUAL")
+            self.assertFalse(backup["success"], backup)
+            self.assertIn("Backup failed", backup["error"])
+            self.assertEqual(db.get_backups(), [])
+
+    def test_json_backup_keeps_the_previous_snapshot_if_replacing_it_fails(self):
+        with patch.object(db, "USE_SQLITE", False):
+            db.init_db()
+            first = db.create_backup("MANUAL")
+            self.assertTrue(first["success"], first)
+            snapshot = self.backup_directory / first["filename"]
+            saved_bytes = snapshot.read_bytes()
+
+            with patch.object(db.os, "replace", side_effect=OSError("Cannot replace snapshot")):
+                second = db.create_backup("MANUAL")
+
+            self.assertFalse(second["success"], second)
+            self.assertEqual(snapshot.read_bytes(), saved_bytes)
+            self.assertEqual(list(self.backup_directory.iterdir()), [snapshot])
+            self.assertEqual(len(db.get_backups()), 1)

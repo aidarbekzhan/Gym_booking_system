@@ -740,12 +740,7 @@ def create_backup(trigger_type="MANUAL"):
             snapshot["users"] = _rows(cur.fetchall())
 
             data = json.dumps(snapshot, ensure_ascii=False, indent=2, default=str).encode("utf-8")
-            try:
-                os.makedirs(H.BACKUP_DIR, exist_ok=True)
-                with open(dest, "wb") as f:
-                    f.write(data)
-            except OSError:
-                pass   # read-only filesystem: the audit row still records the snapshot
+            H._write_backup_file(dest, data)
 
             cur.execute(
                 """INSERT INTO backup_logs (filename, file_path, size_bytes, trigger_type)
