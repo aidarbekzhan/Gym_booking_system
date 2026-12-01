@@ -10,7 +10,7 @@
 
 | Student ID | GitHub username | My contribution |
 | :--- | :--- | :--- |
-| 25B032080 | [damilushka2007-cpu](https://github.com/damilushka2007-cpu) | Documented the database schema, booking rules, startup migrations, and backups for the BIS end-term report. |
+| 25B032080 | [damilushka2007-cpu](https://github.com/damilushka2007-cpu) | Added tests for database constraints, the SQLite archive migration, PostgreSQL connection setup, backup snapshots, waitlist promotion, and quiet-hours XP. Fixed false success results when JSON snapshots could not be written. |
 
 ---
 
@@ -229,6 +229,14 @@ python app.py
 ```
 
 Open your browser at: **`http://localhost:5000`**
+
+### 3. Run the regression tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The suite uses temporary SQLite and JSON files. PostgreSQL connection and backup error handling are tested with a simulated driver connection.
 
 ---
 

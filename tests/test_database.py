@@ -166,3 +166,37 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(snapshot.read_bytes(), saved_bytes)
             self.assertEqual(list(self.backup_directory.iterdir()), [snapshot])
             self.assertEqual(len(db.get_backups()), 1)
+
+    def test_cancellation_promotes_the_first_waitlisted_member(self):
+        session = self.create_session("SES-911", capacity=1)
+        booked_member = self.create_member("Booked")
+        first_member = self.create_member("First")
+        next_member = self.create_member("Next")
+        booking = db.create_booking(session, booked_member)
+        self.assertTrue(booking["success"], booking)
+
+        for position, member in enumerate((first_member, next_member), start=1):
+            queued = db.join_waitlist(session, member)
+            self.assertTrue(queued["success"], queued)
+            self.assertEqual(queued["position"], position)
+
+        cancelled = db.cancel_booking(booking["booking_code"], booked_member)
+        self.assertTrue(cancelled["success"], cancelled)
+        self.assertTrue(cancelled["promoted"], cancelled)
+        promoted = db.get_user_bookings(first_member)
+        self.assertEqual([(item["session_id"], item["status"], item["source"]) for item in promoted],
+                         [(session, "CONFIRMED", "WAITLIST")])
+        self.assertEqual(db.get_user_waitlist(first_member), [])
+        self.assertEqual([item["position"] for item in db.get_user_waitlist(next_member)], [1])
+        self.assertEqual(db.get_session_by_id(session)["booked_count"], 1)
+
+    def test_quiet_hours_double_booking_and_attendance_xp(self):
+        for time, multiplier in (("11:59", 1), ("12:00", 2), ("16:59", 2), ("17:00", 1)):
+            with self.subTest(time=time):
+                self.assertEqual(db.xp_multiplier(time), multiplier)
+
+        for status, extra_xp in (("CONFIRMED", 20), ("CHECKED_IN", 50), ("CANCELLED", 0)):
+            with self.subTest(status=status):
+                regular = db.compute_progress([{"status": status, "session_time": "17:00"}])
+                quiet = db.compute_progress([{"status": status, "session_time": "14:00"}])
+                self.assertEqual(quiet["xp"] - regular["xp"], extra_xp)
