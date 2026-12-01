@@ -493,6 +493,40 @@ def _started_error(session):
             f"on {session['session_date']}. Pick an upcoming class.")
 
 
+# ---- Admin: resume / delete a session ----
+# A finished class can be resumed for today: it gets a fresh run (same code, no bookings,
+# empty waitlist). If the old run has bookings, it is kept as an *archived* row with the same
+# code, so the members' history and XP stay intact; the code is unique only among live sessions.
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _resume_checks(session, new_time=None):
+    """Returns (error, date, time) for resuming a finished class today."""
+    if not session:
+        return "Training session not found.", None, None
+    if not session_ended(session["session_date"], session["session_time"]):
+        return (f"Session {session['session_code']} is not finished yet. "
+                f"Only finished classes can be resumed."), None, None
+    time_str = str(new_time or session["session_time"]).strip()[:5]
+    if not TIME_RE.match(time_str):
+        return "Invalid time. Use the HH:MM format.", None, None
+    today = _now().strftime("%Y-%m-%d")
+    if _session_start(today, time_str) <= _now():
+        return f"{time_str} has already passed today. Pick a later time.", None, None
+    return None, today, time_str
+
+
+def _resume_message(code, time_str):
+    return f"Session {code} resumed for today at {time_str}. Members can book it again."
+
+
+def _delete_message(code, removed):
+    msg = f"Session {code} deleted from the schedule."
+    if removed:
+        msg += f" Active bookings removed: {removed}."
+    return msg
+
+
 def _cancel_info(status: str, created_at: str, session_date=None, session_time=None):
     """BR-05: returns (deadline_str, can_cancel, reason) for a booking."""
     try:
@@ -667,6 +701,49 @@ def _sqlite_ensure_admin(cursor):
     _ADMIN_SYNCED = True
 
 
+_SQLITE_SESSIONS_DDL = """
+    CREATE TABLE IF NOT EXISTS {name} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_code TEXT NOT NULL,
+        title TEXT NOT NULL,
+        trainer TEXT NOT NULL,
+        session_date TEXT NOT NULL,
+        session_time TEXT NOT NULL,
+        capacity INTEGER NOT NULL CHECK (capacity > 0),
+        booked_count INTEGER NOT NULL DEFAULT 0 CHECK (booked_count >= 0 AND booked_count <= capacity),
+        category TEXT NOT NULL DEFAULT 'Fitness',
+        created_at TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0
+    );
+"""
+_SQLITE_SESSION_COPY_COLS = ("id, session_code, title, trainer, session_date, session_time, "
+                             "capacity, booked_count, category, created_at")
+
+
+def _sqlite_migrate_sessions(conn):
+    """Session codes are unique only among live (not archived) sessions. Older databases had a
+    plain UNIQUE column, which SQLite cannot drop, so the table is rebuilt once (ids are kept,
+    bookings stay linked to their sessions)."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    if "archived" not in cols:
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            conn.execute("BEGIN")
+            conn.execute(_SQLITE_SESSIONS_DDL.format(name="sessions_new"))
+            conn.execute(f"INSERT INTO sessions_new ({_SQLITE_SESSION_COPY_COLS}) "
+                         f"SELECT {_SQLITE_SESSION_COPY_COLS} FROM sessions")
+            conn.execute("DROP TABLE sessions")
+            conn.execute("ALTER TABLE sessions_new RENAME TO sessions")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS sessions_live_code ON sessions (session_code) WHERE archived = 0")
+
+
 def _sqlite_init_schema(conn, force_reseed=False):
     cursor = conn.cursor()
     cursor.execute("""
@@ -684,20 +761,7 @@ def _sqlite_init_schema(conn, force_reseed=False):
         freeze_used_at TEXT
     );
     """)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS sessions (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_code TEXT UNIQUE NOT NULL,
-        title TEXT NOT NULL,
-        trainer TEXT NOT NULL,
-        session_date TEXT NOT NULL,
-        session_time TEXT NOT NULL,
-        capacity INTEGER NOT NULL CHECK (capacity > 0),
-        booked_count INTEGER NOT NULL DEFAULT 0 CHECK (booked_count >= 0 AND booked_count <= capacity),
-        category TEXT NOT NULL DEFAULT 'Fitness',
-        created_at TEXT NOT NULL
-    );
-    """)
+    cursor.execute(_SQLITE_SESSIONS_DDL.format(name="sessions"))
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS bookings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -758,6 +822,8 @@ def _sqlite_init_schema(conn, force_reseed=False):
         cursor.execute("ALTER TABLE users ADD COLUMN last_booking_at TEXT")
     if "freeze_used_at" not in user_cols:      # Streak Freeze reward
         cursor.execute("ALTER TABLE users ADD COLUMN freeze_used_at TEXT")
+
+    _sqlite_migrate_sessions(conn)             # archived runs (resume / delete)
 
     demo_id = _sqlite_ensure_demo_user(cursor)
     _sqlite_ensure_admin(cursor)
@@ -1071,6 +1137,7 @@ def get_all_sessions():
                    category, created_at,
                    (SELECT COUNT(*) FROM waitlist w WHERE w.session_id = sessions.id) AS waitlist_count
             FROM sessions
+            WHERE archived = 0
             ORDER BY session_date ASC, session_time ASC
         """)
         rows = [dict(r) for r in cur.fetchall()]
@@ -1081,6 +1148,8 @@ def get_all_sessions():
         store = _json_load_store()
         rows = []
         for s in store["sessions"]:
+            if s.get("archived"):
+                continue
             item = dict(s)
             item["free_places"] = s["capacity"] - s["booked_count"]
             item["waitlist_count"] = sum(1 for w in store["waitlist"] if w["session_id"] == s["id"])
@@ -1096,7 +1165,7 @@ def get_session_by_id(session_id: int):
         cur.execute("""
             SELECT id, session_code, title, trainer, session_date, session_time,
                    capacity, booked_count, (capacity - booked_count) AS free_places, category
-            FROM sessions WHERE id = ?
+            FROM sessions WHERE id = ? AND archived = 0
         """, (session_id,))
         row = cur.fetchone()
         conn.close()
@@ -1105,7 +1174,7 @@ def get_session_by_id(session_id: int):
     with _STORE_LOCK:
         store = _json_load_store()
         for s in store["sessions"]:
-            if s["id"] == session_id:
+            if s["id"] == session_id and not s.get("archived"):
                 item = dict(s)
                 item["free_places"] = s["capacity"] - s["booked_count"]
                 return item
@@ -1154,7 +1223,7 @@ def create_booking(session_id: int, user_id: int):
             cur = conn.cursor()
             cur.execute("""
                 SELECT id, session_code, title, trainer, session_date, session_time, capacity, booked_count
-                FROM sessions WHERE id = ?
+                FROM sessions WHERE id = ? AND archived = 0
             """, (session_id,))
             session = cur.fetchone()
 
@@ -1221,7 +1290,7 @@ def create_booking(session_id: int, user_id: int):
     # Pure-Python Serverless Store
     with _STORE_LOCK:
         store = _json_load_store()
-        session = next((s for s in store["sessions"] if s["id"] == session_id), None)
+        session = next((s for s in store["sessions"] if s["id"] == session_id and not s.get("archived")), None)
         if not session:
             return {"success": False, "error": "Training session not found."}
 
@@ -1525,7 +1594,7 @@ def join_waitlist(session_id: int, user_id: int):
             conn.execute("BEGIN IMMEDIATE;")
             cur = conn.cursor()
             cur.execute("""SELECT id, session_code, title, capacity, booked_count, session_date, session_time
-                           FROM sessions WHERE id = ?""", (session_id,))
+                           FROM sessions WHERE id = ? AND archived = 0""", (session_id,))
             session = cur.fetchone()
             cur.execute("SELECT 1 FROM bookings WHERE session_id = ? AND user_id = ? AND status != 'CANCELLED'",
                         (session_id, user_id))
@@ -1551,7 +1620,7 @@ def join_waitlist(session_id: int, user_id: int):
 
     with _STORE_LOCK:
         store = _json_load_store()
-        session = next((s for s in store["sessions"] if s["id"] == session_id), None)
+        session = next((s for s in store["sessions"] if s["id"] == session_id and not s.get("archived")), None)
         booked = any(b["session_id"] == session_id and b.get("user_id") == user_id and b["status"] != "CANCELLED"
                      for b in store["bookings"])
         queue = [w["user_id"] for w in sorted((w for w in store["waitlist"] if w["session_id"] == session_id),
@@ -1764,7 +1833,7 @@ def add_session(session_code: str, title: str, trainer: str, session_date: str, 
 
     with _STORE_LOCK:
         store = _json_load_store()
-        if any(s["session_code"] == session_code for s in store["sessions"]):
+        if any(s["session_code"] == session_code and not s.get("archived") for s in store["sessions"]):
             return {"success": False, "error": f"Session with code {session_code} already exists (Uniqueness rule)."}
 
         next_id = max((s["id"] for s in store["sessions"]), default=0) + 1
@@ -1783,6 +1852,118 @@ def add_session(session_code: str, title: str, trainer: str, session_date: str, 
         })
         _json_save_store(store)
         return {"success": True, "message": f"Session {session_code} successfully created."}
+
+
+def resume_session(session_id: int, session_time=None):
+    """Admin: gives a finished class a fresh run today (bookings 0, waitlist empty).
+    If the old run has bookings, it stays as an archived row so history and XP are kept."""
+    if USE_SQLITE:
+        conn = _sqlite_get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM sessions WHERE id = ? AND archived = 0", (session_id,))
+            row = cur.fetchone()
+            session = dict(row) if row else None
+            err, today, time_str = _resume_checks(session, session_time)
+            if err:
+                conn.rollback()
+                return {"success": False, "error": err}
+            cur.execute("DELETE FROM waitlist WHERE session_id = ?", (session_id,))
+            cur.execute("SELECT 1 FROM bookings WHERE session_id = ? LIMIT 1", (session_id,))
+            if cur.fetchone():
+                cur.execute("UPDATE sessions SET archived = 1 WHERE id = ?", (session_id,))
+                cur.execute("""
+                    INSERT INTO sessions
+                    (session_code, title, trainer, session_date, session_time, capacity, booked_count, category, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """, (session["session_code"], session["title"], session["trainer"], today, time_str,
+                      session["capacity"], session["category"], _now_str()))
+                new_id = cur.lastrowid
+            else:
+                cur.execute("UPDATE sessions SET session_date = ?, session_time = ?, booked_count = 0 WHERE id = ?",
+                            (today, time_str, session_id))
+                new_id = session_id
+            conn.commit()
+            return {"success": True, "message": _resume_message(session["session_code"], time_str),
+                    "session_id": new_id}
+        except Exception as e:
+            conn.rollback()
+            return {"success": False, "error": f"Could not resume the session: {str(e)}"}
+        finally:
+            conn.close()
+
+    with _STORE_LOCK:
+        store = _json_load_store()
+        session = next((s for s in store["sessions"] if s["id"] == session_id and not s.get("archived")), None)
+        err, today, time_str = _resume_checks(session, session_time)
+        if err:
+            return {"success": False, "error": err}
+        store["waitlist"] = [w for w in store["waitlist"] if w["session_id"] != session_id]
+        if any(b["session_id"] == session_id for b in store["bookings"]):
+            session["archived"] = True
+            new_id = max(s["id"] for s in store["sessions"]) + 1
+            store["sessions"].append(dict(session, id=new_id, session_date=today, session_time=time_str,
+                                          booked_count=0, archived=False, created_at=_now_str()))
+        else:
+            session.update(session_date=today, session_time=time_str, booked_count=0)
+            new_id = session_id
+        _json_save_store(store)
+        return {"success": True, "message": _resume_message(session["session_code"], time_str), "session_id": new_id}
+
+
+def delete_session(session_id: int):
+    """Admin: removes a session from the schedule. Bookings of a class that has not ended yet
+    (CONFIRMED, i.e. the class will not take place for them) and the waitlist are removed.
+    Bookings that are history (attended / finished) are kept: the row is archived instead of deleted."""
+    if USE_SQLITE:
+        conn = _sqlite_get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM sessions WHERE id = ? AND archived = 0", (session_id,))
+            session = cur.fetchone()
+            if not session:
+                conn.rollback()
+                return {"success": False, "error": "Training session not found."}
+            removed = 0
+            if not session_ended(session["session_date"], session["session_time"]):
+                cur.execute("DELETE FROM bookings WHERE session_id = ? AND status = 'CONFIRMED'", (session_id,))
+                removed = cur.rowcount
+            cur.execute("DELETE FROM waitlist WHERE session_id = ?", (session_id,))
+            cur.execute("SELECT 1 FROM bookings WHERE session_id = ? LIMIT 1", (session_id,))
+            if cur.fetchone():
+                cur.execute("UPDATE sessions SET archived = 1, booked_count = ? WHERE id = ?",
+                            (max(0, session["booked_count"] - removed), session_id))
+            else:
+                cur.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            conn.commit()
+            return {"success": True, "message": _delete_message(session["session_code"], removed)}
+        except Exception as e:
+            conn.rollback()
+            return {"success": False, "error": f"Could not delete the session: {str(e)}"}
+        finally:
+            conn.close()
+
+    with _STORE_LOCK:
+        store = _json_load_store()
+        session = next((s for s in store["sessions"] if s["id"] == session_id and not s.get("archived")), None)
+        if not session:
+            return {"success": False, "error": "Training session not found."}
+        removed = 0
+        if not session_ended(session["session_date"], session["session_time"]):
+            keep = [b for b in store["bookings"]
+                    if not (b["session_id"] == session_id and b["status"] == "CONFIRMED")]
+            removed = len(store["bookings"]) - len(keep)
+            store["bookings"] = keep
+        store["waitlist"] = [w for w in store["waitlist"] if w["session_id"] != session_id]
+        if any(b["session_id"] == session_id for b in store["bookings"]):
+            session["archived"] = True
+            session["booked_count"] = max(0, session["booked_count"] - removed)
+        else:
+            store["sessions"] = [s for s in store["sessions"] if s["id"] != session_id]
+        _json_save_store(store)
+        return {"success": True, "message": _delete_message(session["session_code"], removed)}
 
 
 def create_backup(trigger_type: str = "MANUAL"):

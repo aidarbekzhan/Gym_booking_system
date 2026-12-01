@@ -167,6 +167,38 @@ def _migrate(cur):
     # Rewards: the Extra Booking Slot needs the BR-04 trigger to allow a 3rd active booking
     _upgrade_booking_limit_trigger(cur)
 
+    # Admin resume / delete: old runs stay as archived rows with the same code
+    cur.execute(
+        """SELECT column_name FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'sessions'"""
+    )
+    if "archived" not in {r["column_name"] for r in cur.fetchall()}:
+        cur.execute("ALTER TABLE public.sessions ADD COLUMN archived boolean not null default false")
+    _relax_session_code_unique(cur)
+
+
+def _relax_session_code_unique(cur):
+    """Session codes are unique only among live sessions: the old UNIQUE constraint is replaced
+    by a partial unique index (WHERE NOT archived). Runs inside a savepoint: if the database user
+    may not change the table, the app still starts (resuming a class with booking history then
+    reports an error instead of creating a second row with the same code)."""
+    cur.execute("SELECT to_regclass('public.sessions_live_code_idx') AS i")
+    if cur.fetchone()["i"] is not None:
+        return
+    try:
+        with cur.connection.transaction():
+            cur.execute(
+                """SELECT c.conname FROM pg_constraint c
+                   JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+                   WHERE c.conrelid = 'public.sessions'::regclass AND c.contype = 'u'
+                     AND cardinality(c.conkey) = 1 AND a.attname = 'session_code'"""
+            )
+            for r in cur.fetchall():
+                cur.execute(f'ALTER TABLE public.sessions DROP CONSTRAINT "{r["conname"]}"')
+            cur.execute("CREATE UNIQUE INDEX sessions_live_code_idx ON public.sessions (session_code) WHERE NOT archived")
+    except psycopg.Error:
+        pass
+
 
 def _ensure_admin(cur):
     """Creates the admin account or syncs its role/password with ADMIN_PASSWORD."""
@@ -210,10 +242,10 @@ def _seed_schedule(cur, demo_id):
             """INSERT INTO sessions
                (session_code, title, trainer, session_date, session_time, capacity, booked_count, category)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-               ON CONFLICT (session_code) DO NOTHING""",
+               ON CONFLICT (session_code) WHERE NOT archived DO NOTHING""",
             (code, title, trainer, sdate, stime, cap, booked, cat),
         )
-    cur.execute("SELECT id FROM sessions WHERE session_code = 'SES-101'")
+    cur.execute("SELECT id FROM sessions WHERE session_code = 'SES-101' AND NOT archived")
     s101 = cur.fetchone()
     if s101:
         cur.execute(
@@ -333,13 +365,13 @@ def get_all_sessions():
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(f"""SELECT {SESSION_COLS},
                               (SELECT count(*) FROM waitlist w WHERE w.session_id = sessions.id) AS waitlist_count
-                         FROM sessions ORDER BY session_date, session_time""")
+                         FROM sessions WHERE NOT archived ORDER BY session_date, session_time""")
         return _rows(cur.fetchall())
 
 
 def get_session_by_id(session_id):
     with _connect() as conn, conn.cursor() as cur:
-        cur.execute(f"SELECT {SESSION_COLS} FROM sessions WHERE id = %s", (session_id,))
+        cur.execute(f"SELECT {SESSION_COLS} FROM sessions WHERE id = %s AND NOT archived", (session_id,))
         return _row(cur.fetchone())
 
 
@@ -372,6 +404,60 @@ def add_session(session_code, title, trainer, session_date, session_time, capaci
         return {"success": False, "error": f"Invalid date or time: {_db_error_message(e)}"}
 
 
+def resume_session(session_id, session_time=None):
+    """Admin: fresh run of a finished class today; an old run with bookings is archived."""
+    try:
+        with _connect() as conn, conn.cursor() as cur:
+            cur.execute(f"SELECT {SESSION_COLS} FROM sessions WHERE id = %s AND NOT archived FOR UPDATE",
+                        (session_id,))
+            session = _row(cur.fetchone())
+            err, today, time_str = H._resume_checks(session, session_time)
+            if err:
+                return {"success": False, "error": err}
+            cur.execute("DELETE FROM waitlist WHERE session_id = %s", (session_id,))
+            cur.execute("SELECT 1 FROM bookings WHERE session_id = %s LIMIT 1", (session_id,))
+            if cur.fetchone():
+                cur.execute("UPDATE sessions SET archived = true WHERE id = %s", (session_id,))
+                cur.execute(
+                    """INSERT INTO sessions
+                       (session_code, title, trainer, session_date, session_time, capacity, booked_count, category)
+                       VALUES (%s, %s, %s, %s, %s, %s, 0, %s) RETURNING id""",
+                    (session["session_code"], session["title"], session["trainer"], today, time_str,
+                     session["capacity"], session["category"]),
+                )
+                new_id = cur.fetchone()["id"]
+            else:
+                cur.execute("UPDATE sessions SET session_date = %s, session_time = %s, booked_count = 0 WHERE id = %s",
+                            (today, time_str, session_id))
+                new_id = session_id
+        return {"success": True, "message": H._resume_message(session["session_code"], time_str),
+                "session_id": new_id}
+    except psycopg.errors.UniqueViolation:
+        return {"success": False, "error": "Could not resume the session: the database still requires unique "
+                                           "session codes. Restart the app to apply the update."}
+
+
+def delete_session(session_id):
+    """Admin: removes a session; bookings that are history are kept (row archived)."""
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT {SESSION_COLS} FROM sessions WHERE id = %s AND NOT archived FOR UPDATE", (session_id,))
+        session = _row(cur.fetchone())
+        if not session:
+            return {"success": False, "error": "Training session not found."}
+        removed = 0
+        if not H.session_ended(session["session_date"], session["session_time"]):
+            cur.execute("DELETE FROM bookings WHERE session_id = %s AND status = 'CONFIRMED'", (session_id,))
+            removed = cur.rowcount
+        cur.execute("DELETE FROM waitlist WHERE session_id = %s", (session_id,))
+        cur.execute("SELECT 1 FROM bookings WHERE session_id = %s LIMIT 1", (session_id,))
+        if cur.fetchone():
+            cur.execute("UPDATE sessions SET archived = true, booked_count = %s WHERE id = %s",
+                        (max(0, session["booked_count"] - removed), session_id))
+        else:
+            cur.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
+    return {"success": True, "message": H._delete_message(session["session_code"], removed)}
+
+
 # =========================================================================
 # Bookings
 # =========================================================================
@@ -385,7 +471,7 @@ def create_booking(session_id, user_id):
     try:
         with _connect() as conn, conn.cursor() as cur:
             # Lock the session row: concurrent bookings of the same session wait here
-            cur.execute(f"SELECT {SESSION_COLS} FROM sessions WHERE id = %s FOR UPDATE", (session_id,))
+            cur.execute(f"SELECT {SESSION_COLS} FROM sessions WHERE id = %s AND NOT archived FOR UPDATE", (session_id,))
             session = _row(cur.fetchone())
             if not session:
                 return {"success": False, "error": "Training session not found."}
@@ -551,7 +637,7 @@ def join_waitlist(session_id, user_id):
     try:
         with _connect() as conn, conn.cursor() as cur:
             cur.execute("""SELECT id, session_code, title, capacity, booked_count, session_date, session_time
-                           FROM sessions WHERE id = %s FOR UPDATE""", (session_id,))
+                           FROM sessions WHERE id = %s AND NOT archived FOR UPDATE""", (session_id,))
             session = _row(cur.fetchone())
             cur.execute("SELECT 1 FROM bookings WHERE session_id = %s AND user_id = %s AND status <> 'CANCELLED'",
                         (session_id, user_id))
@@ -691,7 +777,7 @@ def get_backups():
 PUBLIC_FUNCTIONS = (
     "init_db", "get_storage_engine_name",
     "register_user", "authenticate_user", "get_user_by_id",
-    "get_all_sessions", "get_session_by_id", "add_session",
+    "get_all_sessions", "get_session_by_id", "add_session", "resume_session", "delete_session",
     "create_booking", "get_user_bookings", "cancel_booking",
     "get_all_bookings", "checkin_booking",
     "create_backup", "get_backups",

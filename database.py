@@ -20,6 +20,8 @@ from api._database import (
     get_all_bookings,
     checkin_booking,
     add_session,
+    resume_session,
+    delete_session,
     create_backup,
     get_backups,
     get_storage_engine_name,

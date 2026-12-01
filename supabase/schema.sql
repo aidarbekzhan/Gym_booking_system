@@ -28,7 +28,7 @@ create table if not exists public.users (
 -- ---------- Training sessions (Week 7: SES-### rule) ----------
 create table if not exists public.sessions (
   id           bigint generated always as identity primary key,
-  session_code text        not null unique check (session_code ~ '^SES-[0-9]{3}$'),
+  session_code text        not null check (session_code ~ '^SES-[0-9]{3}$'),
   title        text        not null,
   trainer      text        not null,
   session_date date        not null,
@@ -37,9 +37,16 @@ create table if not exists public.sessions (
   booked_count int         not null default 0,
   category     text        not null default 'Fitness',
   created_at   timestamptz not null default now(),
+  -- Admin resume / delete: an old run with bookings stays as an archived row (history and XP are kept)
+  archived     boolean     not null default false,
   -- FR-03: no overbooking
   constraint booked_within_capacity check (booked_count >= 0 and booked_count <= capacity)
 );
+-- The code is unique among live sessions; archived runs may share it.
+-- (An existing database gets the column and this index automatically when the app starts:
+--  api/_pg.py -> _migrate.)
+create unique index if not exists sessions_live_code_idx
+  on public.sessions (session_code) where not archived;
 
 -- ---------- Bookings ----------
 create table if not exists public.bookings (
@@ -173,4 +180,4 @@ insert into public.sessions (session_code, title, trainer, session_date, session
   ('SES-106', 'Boxing Sparring & Technique',   'Alexey Smirnov',   current_date,     '15:00',  8, 8, 'Boxing'),
   ('SES-112', 'Morning HIIT Cardio',           'Aruzhan Sadykova', current_date + 1, '09:00', 16, 0, 'HIIT Cardio'),
   ('SES-113', 'Strength: Deadlift & Squat',    'Timur Aliyev',     current_date + 1, '11:00',  8, 0, 'Strength')
-on conflict (session_code) do nothing;
+on conflict (session_code) where not archived do nothing;

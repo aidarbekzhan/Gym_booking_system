@@ -1044,7 +1044,7 @@
                 </div>
                 <div class="overflow-x-auto">
                   <table class="data-table">
-                    <thead><tr><th>Code</th><th>Class</th><th>Category</th><th>When</th><th class="w-48">Capacity</th><th class="text-right">Waitlist</th></tr></thead>
+                    <thead><tr><th>Code</th><th>Class</th><th>Category</th><th>When</th><th>Capacity</th><th class="text-right">Waitlist</th><th class="text-right">Actions</th></tr></thead>
                     <tbody id="admin-sessions-body"></tbody>
                   </table>
                 </div>
@@ -1313,6 +1313,45 @@
         <button type="button" onclick="window.print()" class="btn btn-outline"><i data-icon="printer"></i>Print</button>
         <button type="button" onclick="closeTicketModal()" class="btn btn-primary" data-autofocus>Done</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ======================= RESUME SESSION DIALOG (admin) ======================= -->
+  <div id="resume-modal" class="dialog hidden" role="dialog" aria-modal="true" aria-labelledby="resume-heading">
+    <div class="dialog-overlay" onclick="closeResumeModal()"></div>
+    <div class="dialog-panel max-w-md" tabindex="-1">
+      <button type="button" class="dialog-close" onclick="closeResumeModal()" aria-label="Close"><i data-icon="x"></i></button>
+      <div class="space-y-1.5 pr-8">
+        <h2 id="resume-heading" class="text-lg font-semibold tracking-tight">Resume session</h2>
+        <p class="text-sm text-muted-foreground">The class is put back on today's schedule with all spots free, so members can book it again. Bookings of the finished class stay in members' history.</p>
+      </div>
+
+      <form onsubmit="submitResume(event)" class="mt-5 space-y-4">
+        <input type="hidden" id="resume-session-id">
+        <div class="rounded-lg border p-4">
+          <div class="flex items-center gap-2">
+            <span id="resume-session-category" class="badge badge-outline">--</span>
+            <span id="resume-session-code" class="font-mono text-xs text-muted-foreground">SES-101</span>
+          </div>
+          <p id="resume-session-title" class="mt-2 font-semibold leading-snug">--</p>
+          <p id="resume-session-trainer" class="text-sm text-muted-foreground">--</p>
+        </div>
+        <dl class="divide-y rounded-lg border text-sm">
+          <div class="flex items-center justify-between gap-4 px-4 py-2.5"><dt class="flex items-center gap-2 text-muted-foreground"><i data-icon="calendar" class="size-4"></i>Date</dt><dd id="resume-date" class="font-medium">--</dd></div>
+          <div class="flex items-center justify-between gap-4 px-4 py-2.5"><dt class="flex items-center gap-2 text-muted-foreground"><i data-icon="users" class="size-4"></i>Capacity</dt><dd id="resume-capacity" class="font-medium tabular-nums">--</dd></div>
+        </dl>
+        <div class="field">
+          <label class="label" for="resume-time">Start time today</label>
+          <input type="time" id="resume-time" required class="input tabular-nums" data-autofocus>
+          <p class="text-xs text-muted-foreground">Must be later than the current time (Almaty, UTC+5).</p>
+        </div>
+        <div id="resume-error" class="alert alert-destructive hidden" role="alert"><i data-icon="circle-alert"></i><p></p></div>
+
+        <div class="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+          <button type="button" onclick="closeResumeModal()" class="btn btn-outline">Cancel</button>
+          <button type="submit" id="btn-resume-session" class="btn btn-primary" data-busy-text="Resuming…"><i data-icon="rotate-ccw"></i>Resume today</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -2592,16 +2631,16 @@
           <button type="button" onclick="showTicketFromProfile('${esc(mine.booking_code)}')" class="btn btn-outline w-full">
             ${icon('qr-code')}${mine.status === 'CHECKED_IN' ? t('Checked in') : t('Show ticket')} <span class="font-mono text-xs text-muted-foreground">${esc(mine.booking_code)}</span>
           </button>`;
-      } else if (isFull && isAdmin()) {
-        // Staff demo of FR-03: the server must reject this booking
-        action = `
-          <button type="button" onclick="tryBookFullSession('${esc(s.session_code)}')" class="btn btn-outline w-full text-destructive hover:text-destructive">
-            ${icon('shield-alert')}${t('Test overbooking (FR-03)')}
-          </button>`;
       } else if (started) {
         action = `
           <button type="button" disabled class="btn btn-secondary w-full cursor-not-allowed opacity-70">
             ${icon(s.ended ? 'flag' : 'timer')}${s.ended ? t('Class finished') : t('Class in progress')}
+          </button>`;
+      } else if (isFull && isAdmin()) {
+        // Staff demo of FR-03 (upcoming classes only): the server must reject this booking
+        action = `
+          <button type="button" onclick="tryBookFullSession('${esc(s.session_code)}')" class="btn btn-outline w-full text-destructive hover:text-destructive">
+            ${icon('shield-alert')}${t('Test overbooking (FR-03)')}
           </button>`;
       } else if (isFull && queued) {
         action = `
@@ -2628,8 +2667,9 @@
       if (quiet) tags.push(`<span class="badge badge-success" title="${esc(t('Quiet hours: fewer people, double XP'))}">${icon('zap', 'size-3')}${s.xp_multiplier}× XP</span>`);
       if (waiting && !queued) tags.push(`<span class="badge badge-warning">${tp('{n} people waiting', waiting)}</span>`);
 
-      const tone = isFull ? 'destructive' : low ? 'warning' : '';
-      const statusText = isFull ? t('Full') : low ? t('Only {n} left', { n: s.free_places }) : tp('{n} spots left', s.free_places);
+      // A class that has started is no longer "full" or "almost full": show it neutral
+      const tone = started ? '' : isFull ? 'destructive' : low ? 'warning' : '';
+      const statusText = started ? '' : isFull ? t('Full') : low ? t('Only {n} left', { n: s.free_places }) : tp('{n} spots left', s.free_places);
       const statusCls = isFull ? 'text-destructive' : low ? 'text-warning' : 'text-foreground';
 
       return `
@@ -2955,29 +2995,122 @@
       const tbody = $('admin-sessions-body');
       $('admin-sessions-count').textContent = tp('{n} sessions', currentSessions.length);
       if (!currentSessions.length) {
-        tbody.innerHTML = `<tr><td colspan="6" class="py-10 text-center text-muted-foreground">${sessionsLoaded ? t('No sessions yet.') : t('Loading…')}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-muted-foreground">${sessionsLoaded ? t('No sessions yet.') : t('Loading…')}</td></tr>`;
         return;
       }
       tbody.innerHTML = currentSessions.slice()
         .sort((a, b) => `${a.session_date} ${a.session_time}`.localeCompare(`${b.session_date} ${b.session_time}`))
         .map(s => {
-          const isFull = s.free_places <= 0;
+          const isFull = s.free_places <= 0 && !s.started;
           const pct = Math.min(100, Math.round(s.booked_count / s.capacity * 100));
+          const state = s.started
+            ? `<span class="badge badge-secondary mt-1">${icon(s.ended ? 'flag' : 'timer', 'size-3')}${s.ended ? t('Finished') : t('In progress')}</span>`
+            : '';
+          const resumeBtn = s.ended
+            ? `<button type="button" onclick="openResumeModal(${s.id})" class="btn btn-outline btn-xs">${icon('rotate-ccw')}${t('Resume')}</button>`
+            : '';
           return `
-            <tr>
+            <tr class="${s.ended ? 'text-muted-foreground' : ''}">
               <td class="whitespace-nowrap font-mono text-[13px] font-medium">${esc(s.session_code)}</td>
               <td class="min-w-[12rem]"><p class="font-medium leading-snug">${esc(s.title)}</p><p class="text-xs text-muted-foreground">${esc(s.trainer)}</p></td>
               <td class="whitespace-nowrap"><span class="inline-flex items-center gap-2">${catDot(s.category)}${esc(t(s.category))}</span></td>
-              <td class="whitespace-nowrap"><p>${esc(fmtDayShort(s.session_date))}</p><p class="text-xs tabular-nums text-muted-foreground">${esc(s.session_time)}${(s.xp_multiplier || 1) > 1 ? ' · 2× XP' : ''}</p></td>
+              <td class="whitespace-nowrap"><p>${esc(fmtDayShort(s.session_date))}</p><p class="text-xs tabular-nums text-muted-foreground">${esc(s.session_time)}${(s.xp_multiplier || 1) > 1 ? ' · 2× XP' : ''}</p>${state}</td>
               <td>
                 <div class="flex items-center gap-3">
-                  <div class="progress w-24" data-tone="${isFull ? 'destructive' : ''}"><div style="width: ${pct}%"></div></div>
+                  <div class="progress w-16" data-tone="${isFull ? 'destructive' : ''}"><div style="width: ${pct}%"></div></div>
                   <span class="text-xs tabular-nums ${isFull ? 'font-medium text-destructive' : 'text-muted-foreground'}">${s.booked_count}/${s.capacity}</span>
                 </div>
               </td>
               <td class="text-right tabular-nums">${s.waitlist_count ? `<span class="badge badge-warning">${s.waitlist_count}</span>` : '<span class="text-muted-foreground">—</span>'}</td>
+              <td class="text-right">
+                <div class="inline-flex items-center justify-end gap-1.5">
+                  ${resumeBtn}
+                  <button type="button" onclick="deleteSession(${s.id}, this)" class="btn btn-ghost-destructive btn-xs w-7 px-0" title="${esc(t('Delete session'))}" aria-label="${esc(t('Delete {code}', { code: s.session_code }))}">${icon('trash-2')}</button>
+                </div>
+              </td>
             </tr>`;
         }).join('');
+    }
+
+    // Admin: a finished class gets a fresh run today (the server keeps the old run's bookings as history)
+    function suggestResumeTime(original) {
+      const now = new Date(Date.now() + APP_UTC_OFFSET_H * 3600e3);
+      const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
+      const [h, m] = String(original).split(':').map(Number);
+      if (h * 60 + m > nowMin) return String(original).slice(0, 5);
+      const next = Math.floor(nowMin / 60) * 60 + 60;          // next full hour
+      return next < 24 * 60 ? `${String(next / 60).padStart(2, '0')}:00` : String(original).slice(0, 5);
+    }
+
+    function openResumeModal(sessionId) {
+      const s = currentSessions.find(x => x.id === sessionId);
+      if (!s) return;
+      $('resume-session-id').value = s.id;
+      $('resume-session-code').textContent = s.session_code;
+      $('resume-session-category').innerHTML = `${catDot(s.category)}${esc(t(s.category))}`;
+      $('resume-session-title').textContent = s.title;
+      $('resume-session-trainer').textContent = t('with {name}', { name: s.trainer });
+      $('resume-date').textContent = fmtDayLong(appToday());
+      $('resume-capacity').textContent = s.capacity;
+      $('resume-time').value = suggestResumeTime(s.session_time);
+      $('resume-error').classList.add('hidden');
+      openDialog('resume-modal');
+    }
+
+    function closeResumeModal() {
+      closeDialog('resume-modal');
+    }
+
+    async function submitResume(e) {
+      e.preventDefault();
+      const id = $('resume-session-id').value;
+      const err = $('resume-error');
+      await withBusy($('btn-resume-session'), async () => {
+        try {
+          const res = await apiRequest(`/sessions/${id}/resume`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session_time: $('resume-time').value })
+          });
+          const data = await res.json();
+          if (res.ok) {
+            closeResumeModal();
+            showToast(data.message);
+            fetchSessions();
+          } else {
+            err.querySelector('p').textContent = tr(data.message);
+            err.classList.remove('hidden');
+          }
+        } catch (ex) {
+          showToast(t('Network failure'), true);
+        }
+      });
+    }
+
+    async function deleteSession(sessionId, btn) {
+      const s = currentSessions.find(x => x.id === sessionId);
+      if (!s) return;
+      const active = s.ended ? 0 : s.booked_count;
+      const ok = await confirmDialog({
+        title: t('Delete {code}?', { code: s.session_code }),
+        description: `${t('“{title}” will disappear from the schedule.', { title: s.title })} `
+          + (active ? t('Booked members ({n}) lose their spot and the waitlist is cleared.', { n: active }) + ' ' : '')
+          + t('Past bookings stay in members’ history.'),
+        confirmText: t('Delete'),
+      });
+      if (!ok) return;
+      btn.disabled = true;                // icon-only button: no busy text
+      try {
+        const res = await apiRequest(`/sessions/${sessionId}/delete`, { method: 'POST' });
+        const data = await res.json();
+        showToast(data.message, !res.ok);
+        fetchSessions();
+        if (res.ok && currentUser) fetchMyBookings();
+      } catch (ex) {
+        showToast(t('Network failure'), true);
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     async function resetDatabaseDemo() {
