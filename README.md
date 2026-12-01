@@ -10,11 +10,10 @@
 
 | Student ID | Full Name | Project Role | Individual Focus Area |
 | :--- | :--- | :--- | :--- |
-| **25B032081** | **Akhmetov Ali** | **Lead Developer** | Backend REST API, validation logic (`SES-###`), and transactional locking |
-| **24B031641** | **Amangeldiyev Dulat** | **Security & Access** | Authentication design, role permissions (`member` vs `receptionist`) |
-| **25B031167** | **Bekzhan Aidar** | **Frontend & UI/UX** | Responsive schedule interface, capacity progress bars, modal flows |
-| **25B032098** | **Damir Kabidulin** | **Database & Backup** | Relational schema design, SQLite engine, automated disaster recovery backups |
-| **25B032080** | **Amirlan Akhmetzhan** | **Database & Backup** | Database schema and booking rules, PostgreSQL integration, session migrations and backup verification |
+| **25B032081** | **Akhmetov Ali** | **Frontend Developer** | Single-page interface: schedule, capacity bars, booking flow and QR tickets, profile, admin panel, languages (EN / RU / KZ) |
+| **24B031641** | **Amangeldiyev Dulat** | **Deployment & Server** | Vercel deployment, Flask server configuration, environment variables, network monitoring and rate limiting |
+| **25B031167** | **Bekzhan Aidar** | **Backend Developer** | REST API business logic: booking rules and transactional locking, cancellation, waitlist, XP and badges, automated backup engine (`/api/backup`) |
+| **25B032080** | **Amirlan Akhmetzhan** | **Database & Backup** | Relational schema design, SQLite engine and PostgreSQL integration, booking rules in the database, session migrations, disaster recovery backups and backup verification |
 
 ---
 
